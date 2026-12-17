@@ -38,14 +38,15 @@ impl TermConfig {
             None => {
                 let mut c: Vec<String> = ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--"].iter().map(|s| s.to_string()).collect();
                 match std::env::var("OTHRYS_SHELL_USER").ok().filter(|s| !s.trim().is_empty()) {
-                    // `su -` dá um shell de login, que só lê ~/.profile. Depois abre um bash interativo,
-                    // que lê ~/.bashrc (aliases como o `git` via alpine/git), como no SSH.
+                    // `su - user -c …` tira o terminal ao comando (sem job control, e o sudo não pede password).
+                    // Com `su --pty` há terminal próprio; aí abre-se um bash interativo, que lê o ~/.bashrc
+                    // (aliases como o `git` via alpine/git), como no SSH. Sem --pty, fica o `su -` normal.
                     Some(user) => c.extend([
-                        "su".into(),
-                        "-".into(),
-                        user,
+                        "/bin/sh".into(),
                         "-c".into(),
-                        "command -v bash >/dev/null 2>&1 && exec bash -i || exec sh -i".into(),
+                        "if su --help 2>&1 | grep -q -- '--pty'; then exec su -P - \"$1\" -c 'command -v bash >/dev/null 2>&1 && exec bash -i || exec sh -i'; else exec su - \"$1\"; fi".into(),
+                        "sh".into(),
+                        user,
                     ]),
                     None => c.extend(["/bin/sh".into(), "-l".into()]),
                 }
