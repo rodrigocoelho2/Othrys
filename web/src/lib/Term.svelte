@@ -55,7 +55,14 @@
 		let ended = false;
 		onstatus('connecting');
 
-		ws.onopen = () => onstatus('open');
+		ws.onopen = () => {
+			onstatus('open');
+			// The tab may have been fitted after the URL was built: tell the shell the real size now.
+			try {
+				fit.fit();
+			} catch {}
+			ws.send(JSON.stringify({ t: 'r', c: term.cols, r: term.rows }));
+		};
 		ws.onmessage = (e) => {
 			if (typeof e.data === 'string') {
 				const m = JSON.parse(e.data);
