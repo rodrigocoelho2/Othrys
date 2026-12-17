@@ -1,4 +1,4 @@
-// Estado partilhado do frontend: um snapshot de /api/state e depois eventos SSE.
+// Shared frontend state: a snapshot from /api/state, then SSE events.
 
 export const app = $state({
 	loaded: false,
@@ -36,7 +36,7 @@ export async function start() {
 		app.loaded = true;
 		listen();
 	} catch (e) {
-		app.error = 'Não consegui falar com o othrys-hub.';
+		app.error = 'Could not reach othrys-hub.';
 		app.loaded = true;
 	}
 }
@@ -75,3 +75,35 @@ export async function logout() {
 	await fetch('/auth/logout', { method: 'POST' });
 	location.href = '/';
 }
+
+// ---------- files ----------
+
+const enc = encodeURIComponent;
+
+async function json(r) {
+	if (!r.ok) throw new Error((await r.text()) || r.statusText);
+	return r.json();
+}
+
+export const files = {
+	roots: (node) => fetch(`/api/nodes/${enc(node)}/files`).then(json),
+	list: (node, path) => fetch(`/api/nodes/${enc(node)}/files?path=${enc(path)}`).then(json),
+	async read(node, path) {
+		const r = await fetch(`/api/nodes/${enc(node)}/files/content?path=${enc(path)}`);
+		if (!r.ok) throw new Error((await r.text()) || r.statusText);
+		return new Uint8Array(await r.arrayBuffer());
+	},
+	downloadUrl: (node, path) => `/api/nodes/${enc(node)}/files/content?path=${enc(path)}&download=1`,
+	write: (node, path, body, create = false) =>
+		fetch(`/api/nodes/${enc(node)}/files/content?path=${enc(path)}${create ? '&create=1' : ''}`, {
+			method: 'PUT',
+			headers: { 'X-Othrys': '1' },
+			body
+		}).then(json),
+	post: (node, op, body) =>
+		fetch(`/api/nodes/${enc(node)}/files/${op}`, {
+			method: 'POST',
+			headers: { 'X-Othrys': '1', 'Content-Type': 'application/json' },
+			body: JSON.stringify(body)
+		}).then(json)
+};

@@ -9,7 +9,9 @@ use othrys_protocol::{AgentMsg, Container, HubMsg, PROTOCOL_VERSION};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
-use crate::state::{now, App, Event};
+use base64::{engine::general_purpose::STANDARD, Engine};
+
+use crate::state::{now, App, Event, TermEvent};
 
 /// Compara em tempo constante para não dar pistas sobre o token.
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
@@ -28,7 +30,7 @@ pub async fn ws_handler(State(app): State<Arc<App>>, headers: HeaderMap, ws: Web
         .iter()
         .fold(None, |found, (token, node)| if ct_eq(token.as_bytes(), presented.as_bytes()) { Some(node.clone()) } else { found });
     let Some(node) = node else {
-        warn!("agente recusado: token inválido");
+        warn!("agent refused: invalid token");
         return StatusCode::UNAUTHORIZED.into_response();
     };
     ws.on_upgrade(move |socket| handle(app, node, socket))
@@ -41,15 +43,15 @@ async fn handle(app: Arc<App>, node: String, mut socket: WebSocket) {
         _ => None,
     };
     let Some(AgentMsg::Hello(info)) = hello else {
-        warn!(%node, "agente não enviou Hello");
+        warn!(%node, "agent did not send Hello");
         return;
     };
     if info.node != node {
-        warn!(%node, claimed = %info.node, "o agente diz ser outro nó; ligação recusada");
+        warn!(%node, claimed = %info.node, "agent claims to be another node; refused");
         return;
     }
     if info.protocol != PROTOCOL_VERSION {
-        app.log(Some(&node), "error", &format!("agente com protocolo v{} (hub espera v{}): atualiza os dois", info.protocol, PROTOCOL_VERSION), None);
+        app.log(Some(&node), "error", &format!("agent speaks protocol v{} but the hub expects v{}: update both", info.protocol, PROTOCOL_VERSION), None);
         return;
     }
 
@@ -66,8 +68,8 @@ async fn handle(app: Arc<App>, node: String, mut socket: WebSocket) {
         n.containers_known = false;
         app.emit(Event::Node(App::view(&node, n)));
     }
-    info!(%node, "agente ligado");
-    app.log(Some(&node), "ok", &format!("{node} ligado (agente v{})", info.agent_version), None);
+    info!(%node, "agent connected");
+    app.log(Some(&node), "ok", &format!("{node} connected (agent v{})", info.agent_version), None);
 
     loop {
         tokio::select! {
@@ -80,12 +82,12 @@ async fn handle(app: Arc<App>, node: String, mut socket: WebSocket) {
                 let frame = match incoming {
                     Ok(Some(Ok(f))) => f,
                     Ok(_) => break,
-                    Err(_) => { warn!(%node, "agente sem dar sinal há 60 s"); break; }
+                    Err(_) => { warn!(%node, "no message from agent for 60 s"); break; }
                 };
                 match frame {
                     Message::Text(t) => match serde_json::from_str::<AgentMsg>(&t) {
                         Ok(msg) => on_message(&app, &node, msg).await,
-                        Err(e) => warn!(%node, "mensagem inválida do agente: {e}"),
+                        Err(e) => warn!(%node, "invalid message from agent: {e}"),
                     },
                     Message::Close(_) => break,
                     _ => {}
@@ -102,8 +104,16 @@ async fn handle(app: Arc<App>, node: String, mut socket: WebSocket) {
             n.tx = None;
             app.emit(Event::Node(App::view(&node, n)));
             drop(nodes);
-            info!(%node, "agente desligado");
-            app.log(Some(&node), "warn", &format!("{node} desligado"), None);
+            let closed: Vec<_> = {
+                let mut terms = app.terms.lock().unwrap_or_else(|e| e.into_inner());
+                let ids: Vec<String> = terms.iter().filter(|(_, (n, _))| *n == node).map(|(k, _)| k.clone()).collect();
+                ids.into_iter().filter_map(|k| terms.remove(&k)).collect()
+            };
+            for (_, tx) in closed {
+                let _ = tx.send(TermEvent::Exit(format!("{node} disconnected"))).await;
+            }
+            info!(%node, "agent disconnected");
+            app.log(Some(&node), "warn", &format!("{node} disconnected"), None);
         }
     }
 }
@@ -119,7 +129,7 @@ async fn on_message(app: &Arc<App>, node: &str, msg: AgentMsg) {
             if m.ts - n.last_db_write >= 30 {
                 n.last_db_write = m.ts;
                 if let Err(e) = app.db.insert_metrics(node, &m) {
-                    warn!("guardar métricas: {e:#}");
+                    warn!("save metrics: {e:#}");
                 }
             }
             n.metrics = Some(m);
@@ -138,10 +148,23 @@ async fn on_message(app: &Arc<App>, node: &str, msg: AgentMsg) {
                 app.log(Some(node), kind, &text, None);
             }
         }
-        AgentMsg::ActionResult { request_id, ok, message } => {
-            let waiter = app.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&request_id);
+        AgentMsg::ActionResult { ref request_id, .. } | AgentMsg::FileResult { ref request_id, .. } => {
+            let id = request_id.clone();
+            let waiter = app.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             if let Some(w) = waiter {
-                let _ = w.send((ok, message));
+                let _ = w.send(msg);
+            }
+        }
+        AgentMsg::TermOutput { session, data } => {
+            let tx = app.terms.lock().unwrap_or_else(|e| e.into_inner()).get(&session).map(|(_, tx)| tx.clone());
+            if let (Some(tx), Ok(bytes)) = (tx, STANDARD.decode(data)) {
+                let _ = tx.send(TermEvent::Output(bytes)).await;
+            }
+        }
+        AgentMsg::TermExit { session, message } => {
+            let entry = app.terms.lock().unwrap_or_else(|e| e.into_inner()).remove(&session);
+            if let Some((_, tx)) = entry {
+                let _ = tx.send(TermEvent::Exit(message)).await;
             }
         }
     }
@@ -152,26 +175,26 @@ fn diff(old: &[Container], new: &[Container]) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     for c in new {
         match old.iter().find(|o| o.name == c.name) {
-            None => out.push(("info", format!("novo contentor {}", c.name))),
+            None => out.push(("info", format!("new container {}", c.name))),
             Some(o) if o.state != c.state => {
                 let (kind, verb) = match c.state.as_str() {
-                    "running" => ("ok", "arrancou"),
-                    "restarting" => ("warn", "está a reiniciar"),
-                    "exited" | "dead" => ("warn", "parou"),
-                    "paused" => ("info", "foi pausado"),
-                    _ => ("info", "mudou de estado"),
+                    "running" => ("ok", "started"),
+                    "restarting" => ("warn", "is restarting"),
+                    "exited" | "dead" => ("warn", "stopped"),
+                    "paused" => ("info", "was paused"),
+                    _ => ("info", "changed state"),
                 };
                 out.push((kind, format!("{} {verb}", c.name)));
             }
-            Some(o) if o.image != c.image => out.push(("info", format!("{} atualizado para {}", c.name, c.image))),
+            Some(o) if o.image != c.image => out.push(("info", format!("{} updated to {}", c.name, c.image))),
             // O Watchtower recria o contentor com o mesmo nome e a mesma tag (:latest).
-            Some(o) if o.id != c.id => out.push(("info", format!("{} foi recriado (nova imagem?)", c.name))),
+            Some(o) if o.id != c.id => out.push(("info", format!("{} was recreated (new image?)", c.name))),
             _ => {}
         }
     }
     for o in old {
         if !new.iter().any(|c| c.name == o.name) {
-            out.push(("info", format!("contentor {} removido", o.name)));
+            out.push(("info", format!("container {} removed", o.name)));
         }
     }
     out

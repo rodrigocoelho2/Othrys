@@ -11,15 +11,15 @@
 	const path = $derived(page.url.pathname);
 	const firstNode = $derived(app.nodes[0]?.name);
 	const nav = $derived([
-		{ href: '/', label: 'Visão geral', active: path === '/' },
-		{ href: firstNode ? `/nodes/${firstNode}` : '/', label: 'Contentores', active: path.startsWith('/nodes') },
-		{ href: '/files', label: 'Ficheiros', active: path === '/files', soon: true },
-		{ href: '/terminal', label: 'Terminal', active: path === '/terminal', soon: true }
+		{ href: '/', label: 'Overview', active: path === '/' },
+		{ href: firstNode ? `/nodes/${firstNode}` : '/', label: 'Containers', active: path.startsWith('/nodes') },
+		{ href: '/files', label: 'Files', active: path === '/files' },
+		{ href: '/terminal', label: 'Terminal', active: path === '/terminal' }
 	]);
 </script>
 
 <div class="shell">
-	<nav class="side" aria-label="Navegação principal">
+	<nav class="side" aria-label="Main navigation">
 		<a class="brand" href="/">
 			<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"
 				><path d="M3 23 L11 8 L15 15 L18 10 L25 23 Z" fill="none" stroke="#FF9F43" stroke-width="2" stroke-linejoin="round" /><circle cx="18" cy="6" r="2" fill="#5AB0FF" /></svg
@@ -29,15 +29,15 @@
 		{#each nav as item (item.label)}
 			<a class="item" class:active={item.active} href={item.href}>
 				{item.label}
-				{#if item.soon}<span class="soon">em breve</span>{/if}
+				{#if item.soon}<span class="soon">soon</span>{/if}
 			</a>
 		{/each}
 
-		<div class="label" style="padding: 18px 12px 6px">Nós</div>
+		<div class="label" style="padding: 18px 12px 6px">Nodes</div>
 		{#each app.nodes as n (n.name)}
 			<a class="item" class:active={path === `/nodes/${n.name}`} href={`/nodes/${n.name}`}>
 				<span class="dot" style="background: {nodeColor(n.name)}"></span>{n.name}
-				<span class="dot" style="margin-left: auto; background: {n.connected ? 'var(--green)' : '#5c6675'}" title={n.connected ? 'ligado' : 'desligado'}></span>
+				<span class="dot" style="margin-left: auto; background: {n.connected ? 'var(--green)' : '#5c6675'}" title={n.connected ? 'connected' : 'offline'}></span>
 			</a>
 		{/each}
 
@@ -46,26 +46,26 @@
 				{#if app.user.avatar}<img src={app.user.avatar} alt="" width="32" height="32" />{:else}<span class="avatar">{app.user.username[0]}</span>{/if}
 				<div style="min-width: 0">
 					<div style="font-weight: 600">{app.user.username}</div>
-					<button class="link" type="button" onclick={logout}>Sair</button>
+					<button class="link" type="button" onclick={logout}>Sign out</button>
 				</div>
 			{:else if app.discord}
-				<a class="btn" href="/auth/login" style="width: 100%">Entrar com Discord</a>
+				<a class="btn" href="/auth/login" style="width: 100%">Sign in with Discord</a>
 			{:else}
-				<div class="dim" style="font-size: 12px">Modo só leitura. Configura o login Discord para usar ações.</div>
+				<div class="dim" style="font-size: 12px">Read-only mode. Set up Discord sign-in to use actions, files and terminals.</div>
 			{/if}
 		</div>
 	</nav>
 
 	<main>
 		{#if !app.loaded}
-			<p class="muted">A carregar…</p>
+			<p class="muted">Loading…</p>
 		{:else if app.error}
 			<div class="card" style="padding: 20px">{app.error}</div>
 		{:else if app.unauthorized}
 			<div class="card login">
 				<h1>Othrys</h1>
-				<p class="muted">Entra com a tua conta Discord para veres o homelab.</p>
-				<a class="btn primary" href="/auth/login">Entrar com Discord</a>
+				<p class="muted">Sign in with Discord to see the homelab.</p>
+				<a class="btn primary" href="/auth/login">Sign in with Discord</a>
 			</div>
 		{:else}
 			{@render children()}

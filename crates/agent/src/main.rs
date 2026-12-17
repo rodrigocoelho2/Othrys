@@ -3,13 +3,15 @@
 //! de nenhuma porta nova aberta.
 
 mod docker;
+mod files;
 mod metrics;
+mod term;
 
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
-use othrys_protocol::{AgentMsg, HubMsg};
+use othrys_protocol::{AgentMsg, HubMsg, TermTarget};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue, Message};
 use tracing::{info, warn};
@@ -21,6 +23,9 @@ struct Config {
     disks: Vec<String>,
     metrics_every: Duration,
     containers_every: Duration,
+    files: files::Files,
+    terminal: bool,
+    term: term::TermConfig,
 }
 
 impl Config {
@@ -28,9 +33,9 @@ impl Config {
         let get = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
         let secs = |k: &str, d: u64| get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
         Ok(Self {
-            node: get("OTHRYS_NODE").context("falta OTHRYS_NODE (ex.: prometheus)")?,
+            node: get("OTHRYS_NODE").context("OTHRYS_NODE is missing (e.g. prometheus)")?,
             hub_url: get("OTHRYS_HUB_URL").unwrap_or_else(|| "ws://127.0.0.1:7780/agent/ws".into()),
-            token: get("OTHRYS_AGENT_TOKEN").context("falta OTHRYS_AGENT_TOKEN")?,
+            token: get("OTHRYS_AGENT_TOKEN").context("OTHRYS_AGENT_TOKEN is missing: set PROMETHEUS_AGENT_TOKEN in .env")?,
             disks: get("OTHRYS_DISKS")
                 .unwrap_or_else(|| "/".into())
                 .split(',')
@@ -39,6 +44,11 @@ impl Config {
                 .collect(),
             metrics_every: Duration::from_secs(secs("OTHRYS_METRICS_SECONDS", 2)),
             containers_every: Duration::from_secs(secs("OTHRYS_CONTAINERS_SECONDS", 10)),
+            files: files::Files::new(
+                &get("OTHRYS_FILE_ROOTS").unwrap_or_default().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>(),
+            ),
+            terminal: get("OTHRYS_TERMINAL").map(|v| v != "false" && v != "0").unwrap_or(true),
+            term: term::TermConfig::from_env(),
         })
     }
 }
@@ -53,20 +63,20 @@ async fn main() -> Result<()> {
     let docker = match docker::Docker::connect() {
         Ok(d) => Some(d),
         Err(e) => {
-            warn!("Docker indisponível, sem lista de contentores: {e:#}");
+            warn!("Docker not available, no container list: {e:#}");
             None
         }
     };
-    info!(node = %cfg.node, hub = %cfg.hub_url, "othrys-agent {} a arrancar", env!("CARGO_PKG_VERSION"));
+    info!(node = %cfg.node, hub = %cfg.hub_url, "othrys-agent {} starting", env!("CARGO_PKG_VERSION"));
 
     let mut backoff = 1u64;
     loop {
         match run_session(&cfg, &docker).await {
             Ok(()) => {
-                warn!("ligação ao hub fechada; a voltar a ligar");
+                warn!("connection to hub closed; reconnecting");
                 backoff = 1;
             }
-            Err(e) => warn!("sem ligação ao hub: {e:#}; nova tentativa em {backoff}s"),
+            Err(e) => warn!("cannot reach hub: {e:#}; retrying in {backoff}s"),
         }
         tokio::time::sleep(Duration::from_secs(backoff)).await;
         backoff = (backoff * 2).min(30);
@@ -77,13 +87,14 @@ async fn run_session(cfg: &Config, docker: &Option<docker::Docker>) -> Result<()
     let mut req = cfg.hub_url.as_str().into_client_request()?;
     req.headers_mut()
         .insert("Authorization", HeaderValue::from_str(&format!("Bearer {}", cfg.token))?);
-    let (ws, _) = tokio_tungstenite::connect_async(req).await.context("ligar ao hub")?;
+    let (ws, _) = tokio_tungstenite::connect_async(req).await.context("connect to hub")?;
     let (mut sink, mut stream) = ws.split();
-    info!("ligado ao hub");
+    info!("connected to hub");
 
     let (tx, mut rx) = mpsc::channel::<AgentMsg>(64);
 
-    tx.send(AgentMsg::Hello(metrics::node_info(&cfg.node))).await?;
+    tx.send(AgentMsg::Hello(metrics::node_info(&cfg.node, cfg.files.roots(), cfg.terminal))).await?;
+    let terms = term::Terminals::default();
 
     // Métricas do nó.
     let metrics_task = {
@@ -94,7 +105,7 @@ async fn run_session(cfg: &Config, docker: &Option<docker::Docker>) -> Result<()
             let mut collector = match metrics::Collector::new(disks) {
                 Ok(c) => c,
                 Err(e) => {
-                    warn!("não consegui ler as métricas do sistema: {e:#}");
+                    warn!("could not read system metrics: {e:#}");
                     return;
                 }
             };
@@ -132,7 +143,7 @@ async fn run_session(cfg: &Config, docker: &Option<docker::Docker>) -> Result<()
                             break;
                         }
                     }
-                    Err(e) => warn!("erro a listar contentores: {e:#}"),
+                    Err(e) => warn!("error listing containers: {e:#}"),
                 }
             }
         })
@@ -159,7 +170,7 @@ async fn run_session(cfg: &Config, docker: &Option<docker::Docker>) -> Result<()
         let msg: HubMsg = match serde_json::from_str(&text) {
             Ok(m) => m,
             Err(e) => {
-                warn!("mensagem do hub inválida: {e}");
+                warn!("invalid message from hub: {e}");
                 continue;
             }
         };
@@ -167,16 +178,39 @@ async fn run_session(cfg: &Config, docker: &Option<docker::Docker>) -> Result<()
             HubMsg::RefreshContainers => {
                 let _ = refresh_tx.try_send(());
             }
+            HubMsg::File { request_id, op } => {
+                let files = cfg.files.clone();
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let result = tokio::task::spawn_blocking(move || files.run(op))
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r.map_err(|e| format!("{e:#}")));
+                    let _ = tx.send(AgentMsg::FileResult { request_id, result }).await;
+                });
+            }
+            HubMsg::TermOpen { session, target, cols, rows } => {
+                if !cfg.terminal {
+                    let _ = tx.send(AgentMsg::TermExit { session, message: "terminal is off on this node (OTHRYS_TERMINAL=false)".into() }).await;
+                } else if matches!(target, TermTarget::Container { .. }) && docker.is_none() {
+                    let _ = tx.send(AgentMsg::TermExit { session, message: "Docker is not available on this node".into() }).await;
+                } else {
+                    terms.open(session, target, cols, rows, &cfg.term, docker.clone(), tx.clone());
+                }
+            }
+            HubMsg::TermInput { session, data } => terms.input(&session, &data),
+            HubMsg::TermResize { session, cols, rows } => terms.resize(&session, cols, rows),
+            HubMsg::TermClose { session } => terms.close(&session),
             HubMsg::ContainerAction { request_id, container_id, action } => {
                 let docker = docker.clone();
                 let tx = tx.clone();
                 let refresh_tx = refresh_tx.clone();
                 tokio::spawn(async move {
-                    info!(container = %container_id, action = action.as_str(), "ação pedida pelo hub");
+                    info!(container = %container_id, action = action.as_str(), "action requested by hub");
                     let (ok, message) = match docker.as_ref() {
-                        None => (false, "Docker indisponível neste nó".to_string()),
+                        None => (false, "Docker is not available on this node".to_string()),
                         Some(d) => match d.action(&container_id, action).await {
-                            Ok(()) => (true, "feito".to_string()),
+                            Ok(()) => (true, "done".to_string()),
                             Err(e) => (false, format!("{e:#}")),
                         },
                     };
@@ -187,6 +221,7 @@ async fn run_session(cfg: &Config, docker: &Option<docker::Docker>) -> Result<()
         }
     };
 
+    terms.close_all();
     metrics_task.abort();
     containers_task.abort();
     writer.abort();

@@ -41,19 +41,28 @@ services:
     restart: unless-stopped
     # Rede do host: o tráfego medido é o do NAS e o hub está em 127.0.0.1:7780.
     network_mode: host
+    # Para o terminal do nó: o agente entra no host com nsenter (PID 1).
+    # Com o docker.sock montado o agente já é equivalente a root no NAS; isto não muda isso.
+    pid: host
+    privileged: true
     environment:
       OTHRYS_NODE: prometheus
       OTHRYS_HUB_URL: ws://127.0.0.1:7780/agent/ws
       OTHRYS_AGENT_TOKEN: ${PROMETHEUS_AGENT_TOKEN}
       OTHRYS_DISKS: ${PROMETHEUS_DISKS:-/volume1}
+      # Pastas que o explorador de ficheiros mostra (separadas por vírgulas).
+      OTHRYS_FILE_ROOTS: ${PROMETHEUS_FILE_ROOTS:-/volume1/docker}
+      # Utilizador do shell do nó (su - <user>). Vazio = root.
+      OTHRYS_SHELL_USER: ${PROMETHEUS_SHELL_USER:-Rodas}
       TZ: Europe/Lisbon
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      # Só para medir a ocupação (statvfs). Monta cada disco que puseres em PROMETHEUS_DISKS.
-      - /volume1:/volume1:ro
+      # Ocupação dos discos e explorador de ficheiros. Cada pasta de
+      # PROMETHEUS_DISKS e PROMETHEUS_FILE_ROOTS tem de estar dentro de um volume montado aqui.
+      - /volume1:/volume1
     depends_on:
       - othrys-hub
-    mem_limit: 64m
+    mem_limit: 128m
 
 networks:
   nas-net:

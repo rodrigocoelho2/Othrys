@@ -1,101 +1,84 @@
 # Othrys
 
-O centro de controlo do homelab: os nós **prometheus** e **atlas** (os Titãs; o Othrys era a montanha deles) num só sítio — métricas em direto, contentores, serviços e o histórico do que aconteceu. Lê os serviços do Glance enquanto o Glance existir.
+Control centre for the homelab: the **prometheus** and **atlas** nodes (Titans; Othrys was their mountain) in one place — live metrics, containers, services, files, terminals and a log of what happened. It reads services from Glance for as long as Glance is around.
 
 ```
- Browser (SvelteKit)  ──SSE──►  othrys-hub  ◄──WebSocket── othrys-agent (prometheus)
-                                  │ SQLite   ◄──WebSocket── othrys-agent (atlas, mais tarde)
-                                  └─ login Discord (opcional)
+ Browser (SvelteKit) ──SSE / WebSocket──► othrys-hub ◄──WebSocket── othrys-agent (prometheus)
+                                           │ SQLite   ◄──WebSocket── othrys-agent (atlas, later)
+                                           └ Discord sign-in
 ```
 
-| Peça | O quê |
+| Part | What |
 |---|---|
-| `crates/agent` | Rust. Corre em cada nó: CPU, RAM, discos, rede, temperatura e contentores (pelo `docker.sock`). Inicia, para e reinicia contentores quando o hub pede. **É o agente que liga ao hub**, por isso o nó não precisa de portas novas. |
-| `crates/hub` | Rust (axum). Recebe os agentes, guarda o histórico em SQLite (7 dias), verifica os serviços a cada 30 s, serve a API e o frontend. |
-| `crates/protocol` | As mensagens entre agente e hub, partilhadas pelos dois. |
-| `web` | SvelteKit (SPA estática, servida pelo hub). |
+| `crates/agent` | Rust. Runs on each node: CPU, RAM, disks, network, temperature, containers (via `docker.sock`), container actions, file browser and terminals. **The agent dials the hub**, so nodes need no new open ports. |
+| `crates/hub` | Rust (axum). Receives the agents, keeps 7 days of history in SQLite, checks services every 30 s, serves the API and the frontend, relays terminals. |
+| `crates/protocol` | Messages between agent and hub, shared by both. |
+| `web` | SvelteKit SPA, served by the hub. |
 
-## Fase 1 (esta versão)
+## Features
 
-- Visão geral: nós com CPU/RAM/discos/rede/uptime/temperatura em direto, serviços com estado, atividade.
-- Página de cada nó: gráficos de 24 h e contentores por stack, com iniciar/parar/reiniciar.
-- Serviços lidos do `glance.yml` (widgets `monitor`, `bookmarks` e outros com `title` + `url`, incluindo ficheiros `$include`) e do `config/services.yaml`.
-- Atividade automática: contentores que param, arrancam ou são recriados pelo Watchtower, serviços que deixam de responder, nós que se desligam, ações feitas no Othrys.
-- Sem login Discord configurado, tudo funciona em **modo só leitura**. Com login, só os IDs Discord da lista entram e podem mexer.
+- **Overview** — nodes with live CPU/RAM/disks/network/uptime/temperature, services with status, links, activity.
+- **Node page** — 24 h charts, containers by stack with start / stop / restart and a console button.
+- **Files** — browse the folders in `OTHRYS_FILE_ROOTS` (e.g. `/volume1/docker`), edit text files (Ctrl+S), upload, download, create, rename, delete. Paths are resolved on the agent and anything outside those folders is refused (symlinks and `..` included). Saved files keep their owner and permissions; new files get the owner of their folder.
+- **Terminal** — a shell on the node (the agent enters the host with `nsenter` and runs `su - Rodas`) or a console inside any container (`docker exec`), in tabs.
+- **Services** come from container labels `glance.*` (the same ones Glance's docker-containers widget uses), Glance `monitor` widgets, and `config/services.yaml`. Glance `bookmarks` show up as links.
+- **Activity** — containers stopping, starting or being recreated by Watchtower, services going down, nodes disconnecting, and everything done in Othrys (actions, saved/deleted files, opened terminals).
+- **Access** — without Discord sign-in Othrys is read-only (no files, no terminal). With it, only the Discord users in `OTHRYS_DISCORD_ALLOWED_IDS` get in. Keep port 7780 on the LAN and Tailscale only.
 
-Fase 2: explorador de ficheiros por nó e terminal. Fase 3: paleta de comandos, backups, alertas no Discord, assistente com o LM Studio.
-
-## Instalar no Prometheus
-
-Tudo em `/volume1/docker/apps/Othrys`, como as outras apps.
+## Install on Prometheus
 
 ```bash
 cd /volume1/docker/apps
 git clone https://github.com/rodrigocoelho2/Othrys.git
 cd Othrys
 cp .env.example .env
-```
-
-Gera um token para o agente (funciona no NAS sem instalar nada) e põe-no em `PROMETHEUS_AGENT_TOKEN` no `.env`:
-
-```bash
-head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; echo
-```
-
-No `.env`, confirma também:
-
-- `GLANCE_CONFIG_DIR`: a pasta onde está o `glance.yml` do Glance (é montada só para leitura).
-- `PROMETHEUS_DISKS`: os discos a mostrar. Cada um tem de estar montado no agente no `docker-compose.yml` (por omissão só `/volume1`).
-
-Depois:
-
-```bash
+TOKEN=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+sed -i "s/^PROMETHEUS_AGENT_TOKEN=.*/PROMETHEUS_AGENT_TOKEN=$TOKEN/" .env
 docker compose up -d --build
 ```
 
-A primeira build compila o Rust e demora alguns minutos no NAS; as seguintes usam a cache e são bem mais rápidas. Abre **http://192.168.1.179:7780**.
+Check `GLANCE_CONFIG_DIR` and `PROMETHEUS_FILE_ROOTS` in `.env`, then open **http://192.168.1.179:7780**. The first build compiles Rust and takes a few minutes on the NAS; later builds use the cache.
 
-Se a firewall do UGOS bloquear a porta, deixa a 7780 aberta só para a LAN (`192.168.1.0/24`) e para o Tailscale (`100.64.0.0/10`), como as outras portas de administração. Não a publiques no NPM/Cloudflare.
+### Discord sign-in (reusing your other apps' Discord application)
 
-### Atualizar
+```bash
+sh scripts/discord-from-app.sh ../Kardia/.env <your-discord-username>
+docker compose up -d
+```
+
+The script copies `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` from that app, creates `OTHRYS_SESSION_SECRET` and prints the redirect to add to the same Discord application (`<OTHRYS_PUBLIC_URL>/auth/callback`). If the portal won't take an `http://` address, serve Othrys over HTTPS with Tailscale (`tailscale serve --bg --https=7443 http://127.0.0.1:7780`), set `OTHRYS_PUBLIC_URL=https://prometheus.tail661c42.ts.net:7443` and use that redirect instead.
+
+If a sign-in is refused, the page shows the Discord user ID to put in `OTHRYS_DISCORD_ALLOWED_IDS`.
+
+### Update
 
 ```bash
 cd /volume1/docker/apps/Othrys && git pull && docker compose up -d --build
 ```
 
-### Ligar o login Discord (para as ações)
+## When Atlas is ready
 
-1. https://discord.com/developers/applications → New Application → OAuth2.
-2. Redirect: `<OTHRYS_PUBLIC_URL>/auth/callback`. O Discord pode recusar `http://` fora de `localhost`; se recusar, serve o Othrys por HTTPS com o Tailscale (`tailscale serve --bg --https=7443 http://127.0.0.1:7780`) e usa `OTHRYS_PUBLIC_URL=https://prometheus.tail661c42.ts.net:7443`.
-3. Preenche `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `OTHRYS_DISCORD_ALLOWED_IDS` (o teu ID de utilizador) e `OTHRYS_SESSION_SECRET` (gera como o token acima).
-4. `docker compose up -d`.
+The hub moves to Atlas and Prometheus keeps only the agent:
 
-Com o Discord ligado, ver também passa a exigir login.
+- on Atlas: `docker compose -f deploy/atlas/docker-compose.yml --env-file .env up -d --build`
+- on Prometheus: stop the current stack and run `deploy/prometheus-agent/docker-compose.yml` with `ATLAS_TAILSCALE_IP` in `.env`.
 
-## Quando o Atlas estiver pronto
+Copy `data/` to Atlas to keep the history.
 
-O hub muda-se para o Atlas e o Prometheus fica só com o agente:
+## Settings
 
-- no Atlas: `docker compose -f deploy/atlas/docker-compose.yml --env-file .env up -d --build`
-- no Prometheus: para o stack atual e corre `deploy/prometheus-agent/docker-compose.yml` com `ATLAS_TAILSCALE_IP` no `.env`.
+**Hub:** `OTHRYS_AGENT_TOKENS` (`node:token,…`, required), `OTHRYS_BIND` (`0.0.0.0:7780`), `OTHRYS_DATA` (`/data`), `OTHRYS_SERVICES`, `OTHRYS_GLANCE_CONFIG`, `OTHRYS_NODE_HOSTS` (`node=ip,ip;node=ip`), `OTHRYS_PUBLIC_URL`, `OTHRYS_RETENTION_DAYS` (7), `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `OTHRYS_DISCORD_ALLOWED_IDS` (usernames or IDs), `OTHRYS_SESSION_SECRET`.
 
-Copia a pasta `data/` para o Atlas para manter o histórico.
+**Agent:** `OTHRYS_NODE`, `OTHRYS_AGENT_TOKEN` (both required), `OTHRYS_HUB_URL` (`ws://127.0.0.1:7780/agent/ws`), `OTHRYS_DISKS` (`/`), `OTHRYS_FILE_ROOTS` (empty = no file browser), `OTHRYS_TERMINAL` (`true`), `OTHRYS_SHELL_USER` (empty = root), `OTHRYS_SHELL_CMD` (overrides the node shell command), `OTHRYS_METRICS_SECONDS` (2), `OTHRYS_CONTAINERS_SECONDS` (10).
 
-## Variáveis
+The node terminal needs the agent container to run with `pid: host` and `privileged: true` (already in the compose files). With `docker.sock` mounted the agent is root-equivalent on the node anyway; this does not add to that, but it is why Othrys must never be exposed outside the LAN/Tailscale.
 
-**Hub:** `OTHRYS_AGENT_TOKENS` (`nó:token,…`, obrigatório), `OTHRYS_BIND` (`0.0.0.0:7780`), `OTHRYS_DATA` (`/data`), `OTHRYS_SERVICES`, `OTHRYS_GLANCE_CONFIG`, `OTHRYS_NODE_HOSTS` (`nó=ip,ip;nó=ip`), `OTHRYS_PUBLIC_URL`, `OTHRYS_RETENTION_DAYS` (7), `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `OTHRYS_DISCORD_ALLOWED_IDS`, `OTHRYS_SESSION_SECRET`.
-
-**Agente:** `OTHRYS_NODE` (obrigatório), `OTHRYS_AGENT_TOKEN` (obrigatório), `OTHRYS_HUB_URL` (`ws://127.0.0.1:7780/agent/ws`), `OTHRYS_DISKS` (`/`), `OTHRYS_METRICS_SECONDS` (2), `OTHRYS_CONTAINERS_SECONDS` (10).
-
-## Desenvolver
+## Develop
 
 ```bash
-# hub (num terminal)
 OTHRYS_AGENT_TOKENS=dev:$(openssl rand -hex 32) OTHRYS_WEB_DIR=web/build cargo run -p othrys-hub
-# agente (noutro), com o mesmo token
-OTHRYS_NODE=dev OTHRYS_AGENT_TOKEN=<token> cargo run -p othrys-agent
-# frontend com hot reload em http://localhost:5173
-cd web && npm install && npm run dev
+OTHRYS_NODE=dev OTHRYS_AGENT_TOKEN=<same token> OTHRYS_FILE_ROOTS=$PWD OTHRYS_SHELL_CMD="bash -l" cargo run -p othrys-agent
+cd web && npm install && npm run dev   # http://localhost:5173
 ```
 
-`cargo test` corre os testes (incluindo o leitor do `glance.yml`).
+`cargo test` runs the tests (Glance import, file browser sandbox).

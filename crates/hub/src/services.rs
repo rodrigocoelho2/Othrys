@@ -1,5 +1,7 @@
-//! Lista de serviços: vem do services.yaml do Othrys e, enquanto o Glance existir,
-//! também do glance.yml (lido de novo a cada ciclo, por isso o que mudares no Glance aparece aqui).
+//! Lista de serviços e links. Vem de três sítios, lidos de novo a cada ciclo:
+//! - config/services.yaml do Othrys (ganha aos outros quando o URL é igual);
+//! - labels `glance.*` dos contentores (as mesmas que o widget docker-containers do Glance usa);
+//! - glance.yml: sites dos widgets `monitor` (serviços) e links dos `bookmarks` (só links, sem verificação).
 
 use std::{collections::HashMap, path::Path, sync::Arc, time::{Duration, Instant}};
 
@@ -25,6 +27,13 @@ pub struct ServiceDef {
     pub check_url: Option<String>,
     #[serde(skip)]
     pub source: &'static str,
+    /// "service" (verificado) ou "link" (bookmark, só abre).
+    #[serde(skip, default = "service_kind")]
+    pub kind: &'static str,
+}
+
+fn service_kind() -> &'static str {
+    "service"
 }
 
 #[derive(Deserialize)]
@@ -41,15 +50,18 @@ pub struct ServiceView {
     pub group: Option<String>,
     pub icon: Option<String>,
     pub source: &'static str,
-    /// up, down, unknown
+    pub kind: &'static str,
+    pub description: Option<String>,
+    /// up, down, link
     pub status: &'static str,
     pub http_status: Option<u16>,
     pub latency_ms: Option<u64>,
     pub checked_at: i64,
 }
 
-pub fn load_defs(app: &App) -> Vec<ServiceDef> {
+pub async fn load_defs(app: &App) -> Vec<(ServiceDef, Option<String>)> {
     let mut defs: Vec<ServiceDef> = Vec::new();
+    let mut descriptions: HashMap<String, String> = HashMap::new();
     if let Some(path) = &app.cfg.services_file {
         match std::fs::read_to_string(path) {
             Ok(text) => match serde_yaml::from_str::<ServicesFile>(&text) {
@@ -57,83 +69,149 @@ pub fn load_defs(app: &App) -> Vec<ServiceDef> {
                     d.source = "othrys";
                     d
                 })),
-                Err(e) => warn!("{path}: YAML inválido: {e}"),
+                Err(e) => warn!("{path}: invalid YAML: {e}"),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => warn!("ler {path}: {e}"),
+            Err(e) => warn!("read {path}: {e}"),
+        }
+    }
+    // Labels glance.* dos contentores, como o widget docker-containers do Glance.
+    for (node, n) in app.nodes.read().await.iter() {
+        for c in &n.containers {
+            let g = &c.glance;
+            let Some(url) = g.get("url").filter(|u| u.starts_with("http")) else { continue };
+            if g.get("hide").is_some_and(|h| h == "true") || defs.iter().any(|x| same_url(&x.url, url)) {
+                continue;
+            }
+            if let Some(d) = g.get("description") {
+                descriptions.insert(url.clone(), d.clone());
+            }
+            defs.push(ServiceDef {
+                name: g.get("name").cloned().unwrap_or_else(|| c.name.clone()),
+                url: url.clone(),
+                node: Some(node.clone()),
+                group: g.get("parent").cloned().or_else(|| c.stack.clone()),
+                icon: g.get("icon").cloned(),
+                check_url: None,
+                source: "glance-labels",
+                kind: "service",
+            });
         }
     }
     if let Some(path) = &app.cfg.glance_file {
         let mut found = Vec::new();
-        read_glance(Path::new(path), None, &mut found, 0);
+        read_glance(Path::new(path), &mut found, 0);
         for d in found {
-            // O que está no services.yaml do Othrys ganha ao Glance.
             if !defs.iter().any(|x| same_url(&x.url, &d.url)) {
                 defs.push(d);
             }
         }
     }
-    for d in defs.iter_mut() {
-        if d.node.is_none() {
-            d.node = url::Url::parse(&d.url).ok().and_then(|u| u.host_str().and_then(|h| app.cfg.node_for_host(h)));
-        }
-    }
-    defs
+    defs.into_iter()
+        .map(|mut d| {
+            if d.node.is_none() {
+                d.node = url::Url::parse(&d.url).ok().and_then(|u| u.host_str().and_then(|h| app.cfg.node_for_host(h)));
+            }
+            let desc = descriptions.get(&d.url).cloned();
+            (d, desc)
+        })
+        .collect()
 }
 
 fn same_url(a: &str, b: &str) -> bool {
     a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'))
 }
 
-/// Percorre o glance.yml (e os ficheiros `$include`) à procura de tudo o que tem `title` + `url`:
-/// sites dos widgets `monitor`, links dos `bookmarks`, etc.
-fn read_glance(path: &Path, group: Option<String>, out: &mut Vec<ServiceDef>, depth: usize) {
+/// Lê o glance.yml (e os ficheiros `$include`): só os widgets `monitor` (serviços) e `bookmarks` (links).
+/// Widgets como custom-api, rss ou videos têm URLs que não são serviços e ficam de fora.
+fn read_glance(path: &Path, out: &mut Vec<ServiceDef>, depth: usize) {
     if depth > 8 {
         return;
     }
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
-        // Sem glance.yml montado não é um erro: o Othrys usa só o services.yaml.
+        // Sem glance.yml montado não é um erro: o Othrys usa só o resto.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && depth == 0 => return,
         Err(e) => {
-            warn!("ler config do Glance {}: {e}", path.display());
+            warn!("read Glance config {}: {e}", path.display());
             return;
         }
     };
     match serde_yaml::from_str::<Value>(&text) {
-        Ok(v) => walk(&v, path.parent().unwrap_or(Path::new(".")), group, out, depth),
-        Err(e) => warn!("{}: YAML inválido: {e}", path.display()),
+        Ok(v) => walk(&v, path.parent().unwrap_or(Path::new(".")), out, depth),
+        Err(e) => warn!("{}: invalid YAML: {e}", path.display()),
     }
 }
 
-fn walk(v: &Value, dir: &Path, group: Option<String>, out: &mut Vec<ServiceDef>, depth: usize) {
+fn str_of(m: &serde_yaml::Mapping, k: &str) -> Option<String> {
+    m.get(Value::from(k)).and_then(Value::as_str).map(str::to_string)
+}
+
+fn seq_of<'a>(m: &'a serde_yaml::Mapping, k: &str) -> &'a [Value] {
+    m.get(Value::from(k)).and_then(Value::as_sequence).map(Vec::as_slice).unwrap_or(&[])
+}
+
+fn usable(url: &str) -> bool {
+    url.starts_with("http") && !url.contains("${")
+}
+
+fn walk(v: &Value, dir: &Path, out: &mut Vec<ServiceDef>, depth: usize) {
     match v {
-        Value::Sequence(items) => items.iter().for_each(|i| walk(i, dir, group.clone(), out, depth)),
+        Value::Sequence(items) => items.iter().for_each(|i| walk(i, dir, out, depth)),
         Value::Mapping(m) => {
-            let s = |k: &str| m.get(Value::from(k)).and_then(Value::as_str).map(str::to_string);
             for key in ["$include", "!include"] {
-                if let Some(inc) = s(key) {
-                    read_glance(&dir.join(inc), group.clone(), out, depth + 1);
+                if let Some(inc) = str_of(m, key) {
+                    read_glance(&dir.join(inc), out, depth + 1);
                 }
             }
-            if let (Some(title), Some(url)) = (s("title"), s("url")) {
-                if url.starts_with("http") && !url.contains("${") {
-                    out.push(ServiceDef {
-                        name: title,
-                        url,
-                        node: None,
-                        group: group.clone(),
-                        icon: s("icon"),
-                        check_url: s("check-url"),
-                        source: "glance",
-                    });
-                    return;
+            match str_of(m, "type").as_deref() {
+                Some("monitor") => {
+                    let group = str_of(m, "title");
+                    for site in seq_of(m, "sites").iter().filter_map(Value::as_mapping) {
+                        let (Some(name), Some(url)) = (str_of(site, "title"), str_of(site, "url")) else { continue };
+                        if !usable(&url) {
+                            continue;
+                        }
+                        out.push(ServiceDef {
+                            name,
+                            url,
+                            node: None,
+                            group: group.clone(),
+                            icon: str_of(site, "icon"),
+                            check_url: str_of(site, "check-url"),
+                            source: "glance",
+                            kind: "service",
+                        });
+                    }
                 }
-            }
-            // O título de um widget/grupo passa a ser o grupo dos serviços dentro dele.
-            let group = s("title").or(group);
-            for (_, child) in m {
-                walk(child, dir, group.clone(), out, depth);
+                Some("bookmarks") => {
+                    for g in seq_of(m, "groups").iter().filter_map(Value::as_mapping) {
+                        let group = str_of(g, "title").or_else(|| str_of(m, "title"));
+                        for link in seq_of(g, "links").iter().filter_map(Value::as_mapping) {
+                            let (Some(name), Some(url)) = (str_of(link, "title"), str_of(link, "url")) else { continue };
+                            if !usable(&url) {
+                                continue;
+                            }
+                            out.push(ServiceDef {
+                                name,
+                                url,
+                                node: None,
+                                group: group.clone(),
+                                icon: str_of(link, "icon"),
+                                check_url: None,
+                                source: "glance",
+                                kind: "link",
+                            });
+                        }
+                    }
+                }
+                // Contentores que juntam outros widgets.
+                None | Some("group") | Some("split-column") => {
+                    for (_, child) in m {
+                        walk(child, dir, out, depth);
+                    }
+                }
+                _ => {}
             }
         }
         _ => {}
@@ -149,17 +227,19 @@ pub async fn run(app: Arc<App>) {
         .build()
         .expect("cliente http");
     let mut previous: HashMap<String, &'static str> = HashMap::new();
+    // Dá tempo aos agentes de enviarem os contentores (labels glance.*) antes da 1.ª verificação.
+    tokio::time::sleep(Duration::from_secs(5)).await;
     let mut tick = tokio::time::interval(Duration::from_secs(30));
     loop {
         tick.tick().await;
-        let defs = load_defs(&app);
-        let views: Vec<ServiceView> = join_all(defs.into_iter().map(|d| check(&client, d))).await;
+        let defs = load_defs(&app).await;
+        let views: Vec<ServiceView> = join_all(defs.into_iter().map(|(d, desc)| check(&client, d, desc))).await;
 
-        for v in &views {
+        for v in views.iter().filter(|v| v.kind == "service") {
             let before = previous.insert(v.url.clone(), v.status);
             match (before, v.status) {
-                (Some("up"), "down") => app.log(v.node.as_deref(), "error", &format!("{} deixou de responder", v.name), None),
-                (Some("down"), "up") => app.log(v.node.as_deref(), "ok", &format!("{} voltou a responder", v.name), None),
+                (Some("up"), "down") => app.log(v.node.as_deref(), "error", &format!("{} stopped responding", v.name), None),
+                (Some("down"), "up") => app.log(v.node.as_deref(), "ok", &format!("{} is responding again", v.name), None),
                 _ => {}
             }
         }
@@ -168,7 +248,23 @@ pub async fn run(app: Arc<App>) {
     }
 }
 
-async fn check(client: &reqwest::Client, d: ServiceDef) -> ServiceView {
+async fn check(client: &reqwest::Client, d: ServiceDef, description: Option<String>) -> ServiceView {
+    if d.kind == "link" {
+        return ServiceView {
+            name: d.name,
+            url: d.url,
+            node: d.node,
+            group: d.group,
+            icon: d.icon,
+            source: d.source,
+            kind: d.kind,
+            description,
+            status: "link",
+            http_status: None,
+            latency_ms: None,
+            checked_at: now(),
+        };
+    }
     let target = d.check_url.clone().unwrap_or_else(|| d.url.clone());
     let start = Instant::now();
     let res = client.get(&target).send().await;
@@ -187,6 +283,8 @@ async fn check(client: &reqwest::Client, d: ServiceDef) -> ServiceView {
         group: d.group,
         icon: d.icon,
         source: d.source,
+        kind: d.kind,
+        description,
         status,
         http_status,
         latency_ms,
@@ -199,32 +297,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_glance_monitor_and_bookmarks() {
+    fn reads_only_monitor_sites_and_bookmarks() {
         let yaml = r#"
 pages:
   - name: Home
     columns:
       - size: full
         widgets:
-          - type: monitor
-            title: Media
-            sites:
-              - title: Jellyfin
-                url: http://192.168.1.179:8096
-                icon: si:jellyfin
-              - title: Segredo
-                url: ${SECRET_URL}
+          - type: custom-api
+            title: Now playing
+            url: http://192.168.1.179:8096/Sessions
+          - type: docker-containers
+            title: Apps
+          - type: group
+            widgets:
+              - type: monitor
+                title: Media
+                sites:
+                  - title: Jellyfin
+                    url: http://192.168.1.179:8096
+                    icon: si:jellyfin
+                  - title: Segredo
+                    url: ${SECRET_URL}
           - type: bookmarks
             groups:
               - title: Admin
                 links:
-                  - title: Portainer
-                    url: https://192.168.1.179:9443
+                  - title: Cloudflare
+                    url: https://dash.cloudflare.com
 "#;
         let v: Value = serde_yaml::from_str(yaml).unwrap();
         let mut out = Vec::new();
-        walk(&v, Path::new("."), None, &mut out, 0);
-        let names: Vec<_> = out.iter().map(|d| (d.name.as_str(), d.group.as_deref())).collect();
-        assert_eq!(names, vec![("Jellyfin", Some("Media")), ("Portainer", Some("Admin"))]);
+        walk(&v, Path::new("."), &mut out, 0);
+        let got: Vec<_> = out.iter().map(|d| (d.name.as_str(), d.group.as_deref(), d.kind)).collect();
+        assert_eq!(got, vec![("Jellyfin", Some("Media"), "service"), ("Cloudflare", Some("Admin"), "link")]);
     }
 }

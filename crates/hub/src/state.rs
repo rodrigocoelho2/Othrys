@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use othrys_protocol::{Container, HubMsg, Metrics, NodeInfo};
+use othrys_protocol::{AgentMsg, Container, HubMsg, Metrics, NodeInfo};
 use serde::Serialize;
 use tokio::sync::{broadcast, mpsc, oneshot, RwLock};
 use tracing::warn;
@@ -55,8 +55,16 @@ pub struct App {
     pub nodes: RwLock<BTreeMap<String, NodeState>>,
     pub services: RwLock<Vec<ServiceView>>,
     pub events: broadcast::Sender<Event>,
-    pub pending: Mutex<HashMap<String, oneshot::Sender<(bool, String)>>>,
+    /// Pedidos à espera de resposta de um agente (ações, ficheiros), por request_id.
+    pub pending: Mutex<HashMap<String, oneshot::Sender<AgentMsg>>>,
+    /// Terminais abertos: sessão -> (nó, canal para o browser).
+    pub terms: Mutex<HashMap<String, (String, mpsc::Sender<TermEvent>)>>,
     pub conn_seq: AtomicU64,
+}
+
+pub enum TermEvent {
+    Output(Vec<u8>),
+    Exit(String),
 }
 
 impl App {
@@ -73,6 +81,7 @@ impl App {
             services: RwLock::new(Vec::new()),
             events,
             pending: Mutex::new(HashMap::new()),
+            terms: Mutex::new(HashMap::new()),
             conn_seq: AtomicU64::new(1),
         }
     }
@@ -100,7 +109,7 @@ impl App {
     pub fn log(&self, node: Option<&str>, kind: &str, text: &str, actor: Option<&str>) {
         match self.db.add_activity(now(), node, kind, text, actor) {
             Ok(a) => self.emit(Event::Activity(a)),
-            Err(e) => warn!("não consegui guardar atividade: {e:#}"),
+            Err(e) => warn!("could not save activity: {e:#}"),
         }
     }
 }
@@ -112,7 +121,7 @@ pub async fn maintenance(app: Arc<App>) {
         tick.tick().await;
         let before = now() - app.cfg.retention_days * 86_400;
         if let Err(e) = app.db.prune(before) {
-            warn!("limpeza da base de dados falhou: {e:#}");
+            warn!("database cleanup failed: {e:#}");
         }
     }
 }

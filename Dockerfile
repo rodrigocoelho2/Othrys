@@ -31,6 +31,7 @@ EXPOSE 7780
 ENTRYPOINT ["/usr/local/bin/othrys-hub"]
 
 # ---- imagem do agente ----
-FROM gcr.io/distroless/cc-debian12 AS agent
+# Debian slim (e não distroless) porque o terminal do nó usa o `nsenter` do util-linux.
+FROM debian:bookworm-slim AS agent
 COPY --from=rust /out/othrys-agent /usr/local/bin/othrys-agent
 ENTRYPOINT ["/usr/local/bin/othrys-agent"]

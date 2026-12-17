@@ -32,13 +32,18 @@ services:
     container_name: othrys-agent
     restart: unless-stopped
     network_mode: host
+    pid: host
+    privileged: true
     environment:
       OTHRYS_NODE: atlas
       OTHRYS_HUB_URL: ws://127.0.0.1:7780/agent/ws
       OTHRYS_AGENT_TOKEN: ${ATLAS_AGENT_TOKEN}
       OTHRYS_DISKS: /
+      OTHRYS_FILE_ROOTS: ${ATLAS_FILE_ROOTS:-}
+      OTHRYS_SHELL_USER: ${ATLAS_SHELL_USER:-}
       TZ: Europe/Lisbon
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # Monta aqui as pastas de ATLAS_FILE_ROOTS, ex.: - /srv:/srv
     depends_on: [othrys-hub]
-    mem_limit: 64m
+    mem_limit: 128m

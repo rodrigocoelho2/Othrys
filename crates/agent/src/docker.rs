@@ -3,15 +3,30 @@ use bollard::query_parameters::{
     ListContainersOptionsBuilder, RestartContainerOptionsBuilder, StartContainerOptions,
     StatsOptionsBuilder, StopContainerOptionsBuilder,
 };
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
 use futures_util::{future::join_all, StreamExt};
 use othrys_protocol::{Container, ContainerAction};
 
+/// Última leitura de CPU de cada contentor: (uso total do contentor, uso total do sistema), em ns.
+type CpuSamples = Arc<Mutex<HashMap<String, (u64, u64)>>>;
+
 #[derive(Clone)]
-pub struct Docker(bollard::Docker);
+pub struct Docker(bollard::Docker, CpuSamples);
 
 impl Docker {
     pub fn connect() -> Result<Self> {
-        Ok(Self(bollard::Docker::connect_with_local_defaults().context("ligar ao Docker (docker.sock montado?)")?))
+        Ok(Self(
+            bollard::Docker::connect_with_local_defaults().context("connect to Docker (is docker.sock mounted?)")?,
+            Arc::default(),
+        ))
+    }
+
+    pub fn inner(&self) -> &bollard::Docker {
+        &self.0
     }
 
     pub async fn containers(&self) -> Result<Vec<Container>> {
@@ -29,7 +44,12 @@ impl Docker {
                     .collect();
                 ports.sort();
                 ports.dedup();
+                let glance = labels
+                    .iter()
+                    .filter_map(|(k, v)| k.strip_prefix("glance.").map(|k| (k.to_string(), v.clone())))
+                    .collect();
                 Container {
+                    glance,
                     id: c.id.unwrap_or_default(),
                     name: c
                         .names
@@ -61,22 +81,32 @@ impl Docker {
                 c.mem_bytes = mem;
             }
         }
+        // Esquece contentores que já não existem.
+        {
+            let mut samples = self.1.lock().unwrap_or_else(|e| e.into_inner());
+            samples.retain(|id, _| out.iter().any(|c| &c.id == id));
+        }
         out.sort_by(|a, b| a.stack.cmp(&b.stack).then(a.name.cmp(&b.name)));
         Ok(out)
     }
 
     async fn stats(&self, id: &str) -> Result<(Option<f32>, Option<u64>)> {
-        let opts = StatsOptionsBuilder::default().stream(false).one_shot(false).build();
+        // one_shot: o Docker responde logo, sem esperar 1 s por uma segunda amostra.
+        // O CPU % calcula-se entre esta leitura e a anterior (feita há ~10 s).
+        let opts = StatsOptionsBuilder::default().stream(false).one_shot(true).build();
         let mut stream = self.0.stats(id, Some(opts));
-        let s = stream.next().await.context("sem estatísticas")??;
+        let s = stream.next().await.context("no stats")??;
 
         let cpu = (|| {
             let cur = s.cpu_stats.as_ref()?;
-            let pre = s.precpu_stats.as_ref()?;
-            let cpu_delta = cur.cpu_usage.as_ref()?.total_usage? as f64 - pre.cpu_usage.as_ref()?.total_usage? as f64;
-            let sys_delta = cur.system_cpu_usage? as f64 - pre.system_cpu_usage? as f64;
+            let total = cur.cpu_usage.as_ref()?.total_usage?;
+            let system = cur.system_cpu_usage?;
             let cpus = cur.online_cpus.unwrap_or(1).max(1) as f64;
-            (sys_delta > 0.0 && cpu_delta >= 0.0).then(|| (cpu_delta / sys_delta * cpus * 100.0) as f32)
+            let prev = self.1.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), (total, system));
+            let (ptotal, psystem) = prev?;
+            let cpu_delta = total.checked_sub(ptotal)? as f64;
+            let sys_delta = system.checked_sub(psystem)? as f64;
+            (sys_delta > 0.0).then(|| (cpu_delta / sys_delta * cpus * 100.0) as f32)
         })();
 
         let mem = (|| {

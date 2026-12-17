@@ -5,8 +5,14 @@ use anyhow::{bail, Context, Result};
 pub struct Discord {
     pub client_id: String,
     pub client_secret: String,
-    /// IDs de utilizador Discord que podem entrar. Vazio = ninguém.
+    /// IDs ou nomes de utilizador Discord que podem entrar. Vazio = ninguém.
     pub allowed_ids: Vec<String>,
+}
+
+impl Discord {
+    pub fn allows(&self, id: &str, login: &str) -> bool {
+        self.allowed_ids.iter().any(|a| a == id || (!login.is_empty() && a.trim_start_matches('@').eq_ignore_ascii_case(login)))
+    }
 }
 
 pub struct Config {
@@ -33,12 +39,12 @@ impl Config {
     pub fn from_env() -> Result<Self> {
         // OTHRYS_AGENT_TOKENS=prometheus:<token>,atlas:<token>
         let mut agent_tokens = HashMap::new();
-        for pair in get("OTHRYS_AGENT_TOKENS").context("falta OTHRYS_AGENT_TOKENS (ex.: prometheus:<token>)")?.split(',') {
+        for pair in get("OTHRYS_AGENT_TOKENS").context("OTHRYS_AGENT_TOKENS is missing (e.g. prometheus:<token>)")?.split(',') {
             let Some((node, token)) = pair.trim().split_once(':') else {
-                bail!("OTHRYS_AGENT_TOKENS mal formatado: use nó:token separados por vírgulas");
+                bail!("OTHRYS_AGENT_TOKENS is malformed: use node:token, separated by commas");
             };
             if token.len() < 24 {
-                bail!("o token do nó {node} é demasiado curto (mínimo 24 caracteres; usa `openssl rand -hex 32`)");
+                bail!("the token for node {node} is empty or too short (at least 24 characters): set PROMETHEUS_AGENT_TOKEN in .env");
             }
             agent_tokens.insert(token.to_string(), node.trim().to_string());
         }
@@ -72,8 +78,8 @@ impl Config {
 
         let session_secret = match get("OTHRYS_SESSION_SECRET") {
             Some(s) if s.len() >= 32 => s.into_bytes(),
-            Some(_) => bail!("OTHRYS_SESSION_SECRET tem de ter pelo menos 32 caracteres"),
-            None if discord.is_some() => bail!("com login Discord ligado, define OTHRYS_SESSION_SECRET"),
+            Some(_) => bail!("OTHRYS_SESSION_SECRET must be at least 32 characters"),
+            None if discord.is_some() => bail!("Discord sign-in is on: set OTHRYS_SESSION_SECRET"),
             None => rand::random::<[u8; 32]>().to_vec(),
         };
 

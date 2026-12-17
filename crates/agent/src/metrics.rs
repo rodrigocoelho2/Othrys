@@ -3,7 +3,7 @@ use std::time::Instant;
 use othrys_protocol::{Disk, Metrics, NodeInfo, PROTOCOL_VERSION};
 use sysinfo::{Components, Networks, System};
 
-pub fn node_info(node: &str) -> NodeInfo {
+pub fn node_info(node: &str, file_roots: Vec<String>, terminal: bool) -> NodeInfo {
     let mut sys = System::new().ok();
     if let Some(s) = sys.as_mut() {
         s.refresh_cpu_all();
@@ -18,6 +18,8 @@ pub fn node_info(node: &str) -> NodeInfo {
         kernel: System::kernel_version().unwrap_or_default(),
         cpu_model: cpus.first().map(|c| c.brand().trim().to_string()).unwrap_or_default(),
         cpu_cores: cpus.len(),
+        file_roots,
+        terminal,
     }
 }
 

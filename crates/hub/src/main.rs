@@ -48,10 +48,10 @@ async fn main() -> Result<()> {
 
     let listener = tokio::net::TcpListener::bind(&app.cfg.bind).await?;
     info!(
-        "othrys-hub {} a ouvir em {} (login Discord: {})",
+        "othrys-hub {} listening on {} (Discord sign-in: {})",
         env!("CARGO_PKG_VERSION"),
         app.cfg.bind,
-        if app.cfg.discord.is_some() { "ligado" } else { "desligado, modo só leitura" }
+        if app.cfg.discord.is_some() { "on" } else { "off, read-only mode" }
     );
     axum::serve(listener, router).with_graceful_shutdown(shutdown()).await?;
     Ok(())

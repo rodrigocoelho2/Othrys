@@ -6,7 +6,7 @@ export function bytes(n) {
 		n /= 1024;
 		i++;
 	}
-	return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1).replace('.', ',')} ${u[i]}`;
+	return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
 }
 
 export const rate = (n) => (n == null ? '—' : `${bytes(n)}/s`);
@@ -18,15 +18,19 @@ export function uptime(s) {
 	const d = Math.floor(s / 86400);
 	const h = Math.floor((s % 86400) / 3600);
 	const m = Math.floor((s % 3600) / 60);
-	return d ? `${d}d ${h}h` : h ? `${h}h ${m}min` : `${m} min`;
+	return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m} min`;
 }
 
 export function ago(ts) {
 	const s = Math.max(0, Math.floor(Date.now() / 1000 - ts));
-	if (s < 60) return 'agora mesmo';
-	if (s < 3600) return `há ${Math.floor(s / 60)} min`;
-	if (s < 86400) return `há ${Math.floor(s / 3600)} h`;
-	return new Date(ts * 1000).toLocaleString('pt-PT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+	if (s < 60) return 'just now';
+	if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+	if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+	return date(ts);
+}
+
+export function date(ts) {
+	return new Date(ts * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
 export function hostPort(url) {
@@ -48,10 +52,18 @@ export function nodeColor(name) {
 	return EXTRA[h % EXTRA.length];
 }
 
-/** Cor de uma barra: verde até 70%, amarelo até 85%, vermelho acima. */
+/** Bar colour: node colour up to 70%, yellow up to 85%, red above. */
 export const levelColor = (p, base) => (p >= 85 ? '#FF6B6B' : p >= 70 ? '#F2C94C' : base);
 
 export function greeting() {
 	const h = new Date().getHours();
-	return h < 6 ? 'Boa noite' : h < 13 ? 'Bom dia' : h < 20 ? 'Boa tarde' : 'Boa noite';
+	return h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+}
+
+/** rwxr-xr-x */
+export function mode(m) {
+	const c = 'rwxrwxrwx';
+	let out = '';
+	for (let i = 0; i < 9; i++) out += m & (1 << (8 - i)) ? c[i] : '-';
+	return out;
 }

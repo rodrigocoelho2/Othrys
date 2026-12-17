@@ -1,8 +1,8 @@
-# Serviços extra que não estão no Glance (ou para corrigir algum que esteja).
-# Copia para config/services.yaml. O que estiver aqui ganha ao Glance quando o URL é igual.
+# Extra services that are not in Glance (or to fix one that is).
+# Copy to config/services.yaml. Entries here win over Glance when the URL is the same.
 #
-# Campos: name, url, node (opcional: atlas/prometheus), group, icon, check_url (opcional:
-# URL só para a verificação, se a que abre não responder a um GET simples).
+# Fields: name, url, node (optional: atlas/prometheus), group, icon, check_url (optional:
+# URL used only for the check, if the one that opens does not answer a plain GET).
 services:
   - name: Jellyfin
     url: http://192.168.1.179:8096

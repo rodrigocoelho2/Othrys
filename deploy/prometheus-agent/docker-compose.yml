@@ -9,14 +9,18 @@ services:
     container_name: othrys-agent
     restart: unless-stopped
     network_mode: host
+    pid: host
+    privileged: true
     environment:
       OTHRYS_NODE: prometheus
       # IP Tailscale do Atlas
       OTHRYS_HUB_URL: ws://${ATLAS_TAILSCALE_IP}:7780/agent/ws
       OTHRYS_AGENT_TOKEN: ${PROMETHEUS_AGENT_TOKEN}
       OTHRYS_DISKS: ${PROMETHEUS_DISKS:-/volume1}
+      OTHRYS_FILE_ROOTS: ${PROMETHEUS_FILE_ROOTS:-/volume1/docker}
+      OTHRYS_SHELL_USER: ${PROMETHEUS_SHELL_USER:-Rodas}
       TZ: Europe/Lisbon
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - /volume1:/volume1:ro
-    mem_limit: 64m
+      - /volume1:/volume1
+    mem_limit: 128m

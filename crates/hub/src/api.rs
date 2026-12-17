@@ -1,22 +1,34 @@
 use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use axum::{
-    extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    body::Bytes,
+    extract::{
+        ws::{Message, WebSocket},
+        DefaultBodyLimit, Path, Query, State, WebSocketUpgrade,
+    },
+    http::{header, HeaderMap, StatusCode},
     response::{sse::{Event as SseEvent, KeepAlive, Sse}, IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
+use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{Stream, StreamExt};
-use othrys_protocol::{ContainerAction, HubMsg};
+use othrys_protocol::{AgentMsg, ContainerAction, FileOp, FileReply, HubMsg, TermTarget, MAX_FILE_BYTES};
 use serde::Deserialize;
 use serde_json::json;
+use tokio::sync::mpsc;
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::{
-    auth::{current_user, require_admin, require_view},
-    state::{App, Event},
+    auth::{current_user, require_admin, require_user, require_view, Session},
+    state::{App, Event, TermEvent},
 };
+
+type ApiError = (StatusCode, String);
+
+fn err(code: StatusCode, msg: impl Into<String>) -> ApiError {
+    (code, msg.into())
+}
 
 pub fn router() -> Router<Arc<App>> {
     Router::new()
@@ -26,6 +38,15 @@ pub fn router() -> Router<Arc<App>> {
         .route("/activity", get(activity))
         .route("/nodes/{node}/history", get(history))
         .route("/nodes/{node}/containers/{id}/{action}", post(container_action))
+        .route("/nodes/{node}/files", get(list_files))
+        .route(
+            "/nodes/{node}/files/content",
+            get(read_file).put(write_file).layer(DefaultBodyLimit::max(MAX_FILE_BYTES as usize + 1024)),
+        )
+        .route("/nodes/{node}/files/mkdir", post(mkdir))
+        .route("/nodes/{node}/files/rename", post(rename))
+        .route("/nodes/{node}/files/delete", post(delete))
+        .route("/nodes/{node}/terminal", get(terminal))
 }
 
 async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
@@ -106,6 +127,28 @@ async fn history(State(app): State<Arc<App>>, headers: HeaderMap, Path(node): Pa
     }
 }
 
+/// Envia um pedido ao agente do nó e espera pela resposta.
+async fn ask_agent(app: &App, node: &str, make: impl FnOnce(String) -> HubMsg, timeout: Duration) -> Result<AgentMsg, ApiError> {
+    let tx = {
+        let nodes = app.nodes.read().await;
+        let n = nodes.get(node).ok_or_else(|| err(StatusCode::NOT_FOUND, "unknown node"))?;
+        n.tx.clone().ok_or_else(|| err(StatusCode::SERVICE_UNAVAILABLE, "node is offline"))?
+    };
+    let request_id = hex::encode(rand::random::<[u8; 8]>());
+    let (wait_tx, wait_rx) = tokio::sync::oneshot::channel();
+    app.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(request_id.clone(), wait_tx);
+    if tx.send(make(request_id.clone())).await.is_err() {
+        app.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&request_id);
+        return Err(err(StatusCode::SERVICE_UNAVAILABLE, "node is offline"));
+    }
+    let result = tokio::time::timeout(timeout, wait_rx).await;
+    app.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&request_id);
+    match result {
+        Ok(Ok(msg)) => Ok(msg),
+        _ => Err(err(StatusCode::GATEWAY_TIMEOUT, "the agent did not answer in time")),
+    }
+}
+
 async fn container_action(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -116,44 +159,264 @@ async fn container_action(
         Err(e) => return e.into_response(),
     };
     let Some(action) = ContainerAction::parse(&action) else {
-        return (StatusCode::BAD_REQUEST, "ação desconhecida").into_response();
+        return (StatusCode::BAD_REQUEST, "unknown action").into_response();
     };
-
-    let (tx, name) = {
+    let name = {
         let nodes = app.nodes.read().await;
-        let Some(n) = nodes.get(&node) else { return (StatusCode::NOT_FOUND, "nó desconhecido").into_response() };
+        let Some(n) = nodes.get(&node) else { return (StatusCode::NOT_FOUND, "unknown node").into_response() };
         let Some(c) = n.containers.iter().find(|c| c.id == id || c.name == id) else {
-            return (StatusCode::NOT_FOUND, "contentor desconhecido").into_response();
+            return (StatusCode::NOT_FOUND, "unknown container").into_response();
         };
-        let Some(tx) = n.tx.clone() else { return (StatusCode::SERVICE_UNAVAILABLE, "nó desligado").into_response() };
-        (tx, c.name.clone())
+        c.name.clone()
     };
-
-    let request_id = hex::encode(rand::random::<[u8; 8]>());
-    let (wait_tx, wait_rx) = tokio::sync::oneshot::channel();
-    app.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(request_id.clone(), wait_tx);
-
-    let verb = match action {
-        ContainerAction::Start => "iniciar",
-        ContainerAction::Stop => "parar",
-        ContainerAction::Restart => "reiniciar",
-    };
-    if tx.send(HubMsg::ContainerAction { request_id: request_id.clone(), container_id: id, action }).await.is_err() {
-        app.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&request_id);
-        return (StatusCode::SERVICE_UNAVAILABLE, "nó desligado").into_response();
-    }
-
-    let result = tokio::time::timeout(Duration::from_secs(60), wait_rx).await;
-    app.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&request_id);
-    match result {
-        Ok(Ok((true, _))) => {
-            app.log(Some(&node), "action", &format!("{} pediu para {verb} {name}", user.username), Some(&user.username));
+    let verb = action.as_str();
+    let reply = ask_agent(&app, &node, |request_id| HubMsg::ContainerAction { request_id, container_id: id, action }, Duration::from_secs(60)).await;
+    match reply {
+        Ok(AgentMsg::ActionResult { ok: true, .. }) => {
+            app.log(Some(&node), "action", &format!("{} ran {verb} on {name}", user.username), Some(&user.username));
             Json(json!({ "ok": true })).into_response()
         }
-        Ok(Ok((false, msg))) => {
-            app.log(Some(&node), "error", &format!("falhou {verb} {name}: {msg}"), Some(&user.username));
-            (StatusCode::BAD_GATEWAY, msg).into_response()
+        Ok(AgentMsg::ActionResult { message, .. }) => {
+            app.log(Some(&node), "error", &format!("{verb} {name} failed: {message}"), Some(&user.username));
+            (StatusCode::BAD_GATEWAY, message).into_response()
         }
-        _ => (StatusCode::GATEWAY_TIMEOUT, "o agente não respondeu a tempo").into_response(),
+        Ok(_) => (StatusCode::BAD_GATEWAY, "unexpected reply from agent").into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+// ---------- ficheiros ----------
+
+async fn file_op(app: &App, node: &str, op: FileOp) -> Result<FileReply, ApiError> {
+    match ask_agent(app, node, |request_id| HubMsg::File { request_id, op }, Duration::from_secs(120)).await? {
+        AgentMsg::FileResult { result: Ok(r), .. } => Ok(r),
+        AgentMsg::FileResult { result: Err(e), .. } => Err(err(StatusCode::BAD_REQUEST, e)),
+        _ => Err(err(StatusCode::BAD_GATEWAY, "unexpected reply from agent")),
+    }
+}
+
+#[derive(Deserialize)]
+struct PathQuery {
+    path: Option<String>,
+    download: Option<u8>,
+    create: Option<u8>,
+}
+
+async fn list_files(State(app): State<Arc<App>>, headers: HeaderMap, Path(node): Path<String>, Query(q): Query<PathQuery>) -> Response {
+    if let Err(e) = require_user(&app, &headers) {
+        return e.into_response();
+    }
+    // Sem caminho: devolve as pastas permitidas do nó.
+    let Some(path) = q.path.filter(|p| !p.is_empty()) else {
+        let roots = app.nodes.read().await.get(&node).and_then(|n| n.info.as_ref().map(|i| i.file_roots.clone())).unwrap_or_default();
+        return Json(json!({ "reply": "roots", "roots": roots })).into_response();
+    };
+    match file_op(&app, &node, FileOp::List { path }).await {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn read_file(State(app): State<Arc<App>>, headers: HeaderMap, Path(node): Path<String>, Query(q): Query<PathQuery>) -> Response {
+    if let Err(e) = require_user(&app, &headers) {
+        return e.into_response();
+    }
+    let Some(path) = q.path else { return (StatusCode::BAD_REQUEST, "path is required").into_response() };
+    match file_op(&app, &node, FileOp::Read { path: path.clone() }).await {
+        Ok(FileReply::Content { data, .. }) => {
+            let Ok(bytes) = STANDARD.decode(data) else { return (StatusCode::BAD_GATEWAY, "invalid data from agent").into_response() };
+            let name = path.rsplit('/').next().unwrap_or("file").replace('"', "");
+            let disposition = if q.download == Some(1) { format!("attachment; filename=\"{name}\"") } else { "inline".into() };
+            (
+                [
+                    (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+                    (header::CONTENT_DISPOSITION, disposition),
+                    (header::CACHE_CONTROL, "no-store".to_string()),
+                ],
+                bytes,
+            )
+                .into_response()
+        }
+        Ok(_) => (StatusCode::BAD_GATEWAY, "unexpected reply from agent").into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+fn logged(app: &App, node: &str, user: &Session, text: String) {
+    app.log(Some(node), "action", &text, Some(&user.username));
+}
+
+async fn write_file(State(app): State<Arc<App>>, headers: HeaderMap, Path(node): Path<String>, Query(q): Query<PathQuery>, body: Bytes) -> Response {
+    let user = match require_admin(&app, &headers) {
+        Ok(u) => u,
+        Err(e) => return e.into_response(),
+    };
+    let Some(path) = q.path else { return (StatusCode::BAD_REQUEST, "path is required").into_response() };
+    let create_only = q.create == Some(1);
+    match file_op(&app, &node, FileOp::Write { path: path.clone(), data: STANDARD.encode(&body), create_only }).await {
+        Ok(_) => {
+            logged(&app, &node, &user, format!("{} {} {path}", user.username, if create_only { "uploaded" } else { "saved" }));
+            Json(json!({ "ok": true })).into_response()
+        }
+        Err(e) => e.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct PathBody {
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct RenameBody {
+    from: String,
+    to: String,
+}
+
+async fn mkdir(State(app): State<Arc<App>>, headers: HeaderMap, Path(node): Path<String>, Json(b): Json<PathBody>) -> Response {
+    let user = match require_admin(&app, &headers) {
+        Ok(u) => u,
+        Err(e) => return e.into_response(),
+    };
+    match file_op(&app, &node, FileOp::Mkdir { path: b.path.clone() }).await {
+        Ok(_) => {
+            logged(&app, &node, &user, format!("{} created folder {}", user.username, b.path));
+            Json(json!({ "ok": true })).into_response()
+        }
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn rename(State(app): State<Arc<App>>, headers: HeaderMap, Path(node): Path<String>, Json(b): Json<RenameBody>) -> Response {
+    let user = match require_admin(&app, &headers) {
+        Ok(u) => u,
+        Err(e) => return e.into_response(),
+    };
+    match file_op(&app, &node, FileOp::Rename { from: b.from.clone(), to: b.to.clone() }).await {
+        Ok(_) => {
+            logged(&app, &node, &user, format!("{} renamed {} to {}", user.username, b.from, b.to));
+            Json(json!({ "ok": true })).into_response()
+        }
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn delete(State(app): State<Arc<App>>, headers: HeaderMap, Path(node): Path<String>, Json(b): Json<PathBody>) -> Response {
+    let user = match require_admin(&app, &headers) {
+        Ok(u) => u,
+        Err(e) => return e.into_response(),
+    };
+    match file_op(&app, &node, FileOp::Delete { path: b.path.clone() }).await {
+        Ok(_) => {
+            app.log(Some(&node), "warn", &format!("{} deleted {}", user.username, b.path), Some(&user.username));
+            Json(json!({ "ok": true })).into_response()
+        }
+        Err(e) => e.into_response(),
+    }
+}
+
+// ---------- terminal ----------
+
+#[derive(Deserialize)]
+struct TermQuery {
+    container: Option<String>,
+    cols: Option<u16>,
+    rows: Option<u16>,
+}
+
+/// Mensagens do browser: {"t":"i","d":"<texto>"} (teclas) ou {"t":"r","c":80,"r":24} (tamanho).
+#[derive(Deserialize)]
+struct BrowserMsg {
+    t: String,
+    d: Option<String>,
+    c: Option<u16>,
+    r: Option<u16>,
+}
+
+async fn terminal(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(node): Path<String>,
+    Query(q): Query<TermQuery>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let user = match require_user(&app, &headers) {
+        Ok(u) => u,
+        Err(e) => return e.into_response(),
+    };
+    // O browser envia cookies também em WebSockets de outros sites: só aceitamos a nossa origem.
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let origin_ok = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|o| url::Url::parse(o).ok())
+        .is_some_and(|o| o.host_str().map(|h| match o.port() { Some(p) => format!("{h}:{p}"), None => h.to_string() }).as_deref() == Some(host));
+    if !origin_ok {
+        return (StatusCode::FORBIDDEN, "terminal must be opened from Othrys itself").into_response();
+    }
+    let tx = {
+        let nodes = app.nodes.read().await;
+        let Some(n) = nodes.get(&node) else { return (StatusCode::NOT_FOUND, "unknown node").into_response() };
+        let Some(tx) = n.tx.clone() else { return (StatusCode::SERVICE_UNAVAILABLE, "node is offline").into_response() };
+        tx
+    };
+    let (target, what) = match q.container.filter(|c| !c.is_empty()) {
+        Some(id) => {
+            let name = app
+                .nodes
+                .read()
+                .await
+                .get(&node)
+                .and_then(|n| n.containers.iter().find(|c| c.id == id || c.name == id).map(|c| c.name.clone()))
+                .unwrap_or_else(|| id.clone());
+            (TermTarget::Container { id }, format!("a console in {name}"))
+        }
+        None => (TermTarget::Host, "a shell".to_string()),
+    };
+    let cols = q.cols.unwrap_or(120).clamp(20, 500);
+    let rows = q.rows.unwrap_or(32).clamp(5, 200);
+    ws.on_upgrade(move |socket| async move {
+        let session = hex::encode(rand::random::<[u8; 8]>());
+        let (out_tx, out_rx) = mpsc::channel::<TermEvent>(256);
+        app.terms.lock().unwrap_or_else(|e| e.into_inner()).insert(session.clone(), (node.clone(), out_tx));
+        if tx.send(HubMsg::TermOpen { session: session.clone(), target, cols, rows }).await.is_err() {
+            app.terms.lock().unwrap_or_else(|e| e.into_inner()).remove(&session);
+            return;
+        }
+        app.log(Some(&node), "action", &format!("{} opened {what} on {node}", user.username), Some(&user.username));
+        relay(socket, session.clone(), tx.clone(), out_rx).await;
+        app.terms.lock().unwrap_or_else(|e| e.into_inner()).remove(&session);
+        let _ = tx.send(HubMsg::TermClose { session }).await;
+    })
+}
+
+async fn relay(mut socket: WebSocket, session: String, agent: mpsc::Sender<HubMsg>, mut out: mpsc::Receiver<TermEvent>) {
+    loop {
+        tokio::select! {
+            ev = out.recv() => match ev {
+                Some(TermEvent::Output(bytes)) => {
+                    if socket.send(Message::Binary(bytes.into())).await.is_err() { break; }
+                }
+                Some(TermEvent::Exit(message)) => {
+                    let _ = socket.send(Message::Text(json!({ "exit": message }).to_string().into())).await;
+                    let _ = socket.send(Message::Close(None)).await;
+                    break;
+                }
+                None => break,
+            },
+            msg = socket.recv() => match msg {
+                Some(Ok(Message::Text(t))) => {
+                    let Ok(m) = serde_json::from_str::<BrowserMsg>(&t) else { continue };
+                    let hub_msg = match m.t.as_str() {
+                        "i" => HubMsg::TermInput { session: session.clone(), data: STANDARD.encode(m.d.unwrap_or_default()) },
+                        "r" => HubMsg::TermResize { session: session.clone(), cols: m.c.unwrap_or(80).clamp(20, 500), rows: m.r.unwrap_or(24).clamp(5, 200) },
+                        _ => continue,
+                    };
+                    if agent.send(hub_msg).await.is_err() { break; }
+                }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                _ => {}
+            },
+        }
     }
 }
