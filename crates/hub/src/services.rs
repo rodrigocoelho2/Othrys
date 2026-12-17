@@ -107,6 +107,39 @@ pub async fn load_defs(app: &App) -> Vec<(ServiceDef, Option<String>)> {
             }
         }
     }
+    // Por fim, as portas publicadas dos contentores a correr, abertas pelo IP do nó.
+    for (node, n) in app.nodes.read().await.iter() {
+        let Some(host) = app.cfg.node_hosts.get(node).and_then(|h| h.first()) else { continue };
+        for c in n.containers.iter().filter(|c| c.state == "running") {
+            if c.glance.get("hide").is_some_and(|h| h == "true") {
+                continue;
+            }
+            let mut first = true;
+            for p in &c.ports {
+                let Some((public, private)) = p.split_once("->") else { continue };
+                let (Ok(public), Ok(private)) = (public.parse::<u16>(), private.parse::<u16>()) else { continue };
+                if NOT_HTTP.contains(&private) || NOT_HTTP.contains(&public) {
+                    continue;
+                }
+                let scheme = if [443, 8443, 9443].contains(&private) { "https" } else { "http" };
+                let url = format!("{scheme}://{host}:{public}");
+                if defs.iter().any(|x| same_url(&x.url, &url)) {
+                    continue;
+                }
+                defs.push(ServiceDef {
+                    name: if first { c.name.clone() } else { format!("{} :{public}", c.name) },
+                    url,
+                    node: Some(node.clone()),
+                    group: c.stack.clone(),
+                    icon: None,
+                    check_url: None,
+                    source: "docker-ports",
+                    kind: "service",
+                });
+                first = false;
+            }
+        }
+    }
     defs.into_iter()
         .map(|mut d| {
             if d.node.is_none() {
@@ -117,6 +150,9 @@ pub async fn load_defs(app: &App) -> Vec<(ServiceDef, Option<String>)> {
         })
         .collect()
 }
+
+/// Portas que não são HTTP (SSH, bases de dados, DNS, Minecraft…): não viram serviços.
+const NOT_HTTP: &[u16] = &[21, 22, 25, 53, 1433, 1883, 3306, 5432, 5672, 6379, 25565, 27017];
 
 fn same_url(a: &str, b: &str) -> bool {
     a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'))

@@ -21,7 +21,7 @@ Control centre for the homelab: the **prometheus** and **atlas** nodes (Titans; 
 - **Node page** — 24 h charts, containers by stack with start / stop / restart and a console button.
 - **Files** — browse the folders in `OTHRYS_FILE_ROOTS` (e.g. `/volume1/docker`), edit text files (Ctrl+S), upload, download, create, rename, delete. Paths are resolved on the agent and anything outside those folders is refused (symlinks and `..` included). Saved files keep their owner and permissions; new files get the owner of their folder.
 - **Terminal** — a shell on the node (the agent enters the host with `nsenter` and runs `su - Rodas`) or a console inside any container (`docker exec`), in tabs.
-- **Services** come from container labels `glance.*` (the same ones Glance's docker-containers widget uses), Glance `monitor` widgets, and `config/services.yaml`. Glance `bookmarks` show up as links.
+- **Services** come from `config/services.yaml`, container labels `glance.*`, Glance `monitor` widgets and, for everything else, the published ports of running containers (opened by the node IP from `OTHRYS_NODE_HOSTS`; SSH, database and game ports are skipped). Glance `bookmarks` show up as links.
 - **Activity** — containers stopping, starting or being recreated by Watchtower, services going down, nodes disconnecting, and everything done in Othrys (actions, saved/deleted files, opened terminals).
 - **Access** — without Discord sign-in Othrys is read-only (no files, no terminal). With it, only the Discord users in `OTHRYS_DISCORD_ALLOWED_IDS` get in. Keep port 7780 on the LAN and Tailscale only.
 

@@ -172,8 +172,12 @@ async fn on_message(app: &Arc<App>, node: &str, msg: AgentMsg) {
 
 /// Mudanças de estado entre duas listas, em frases para o histórico.
 fn diff(old: &[Container], new: &[Container]) -> Vec<(&'static str, String)> {
+    // O compose dá nomes temporários (`<12 hex>_nome`) enquanto recria um contentor: ignorar.
+    let temp = |n: &str| n.len() > 13 && n.as_bytes()[12] == b'_' && n[..12].bytes().all(|b| b.is_ascii_hexdigit());
+    let new: Vec<&Container> = new.iter().filter(|c| !temp(&c.name)).collect();
+    let old: Vec<&Container> = old.iter().filter(|c| !temp(&c.name)).collect();
     let mut out = Vec::new();
-    for c in new {
+    for c in new.iter().copied() {
         match old.iter().find(|o| o.name == c.name) {
             None => out.push(("info", format!("new container {}", c.name))),
             Some(o) if o.state != c.state => {
@@ -192,7 +196,7 @@ fn diff(old: &[Container], new: &[Container]) -> Vec<(&'static str, String)> {
             _ => {}
         }
     }
-    for o in old {
+    for o in old.iter().copied() {
         if !new.iter().any(|c| c.name == o.name) {
             out.push(("info", format!("container {} removed", o.name)));
         }
