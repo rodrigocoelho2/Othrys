@@ -38,7 +38,15 @@ impl TermConfig {
             None => {
                 let mut c: Vec<String> = ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--"].iter().map(|s| s.to_string()).collect();
                 match std::env::var("OTHRYS_SHELL_USER").ok().filter(|s| !s.trim().is_empty()) {
-                    Some(user) => c.extend(["su".into(), "-".into(), user]),
+                    // `su -` dá um shell de login, que só lê ~/.profile. Depois abre um bash interativo,
+                    // que lê ~/.bashrc (aliases como o `git` via alpine/git), como no SSH.
+                    Some(user) => c.extend([
+                        "su".into(),
+                        "-".into(),
+                        user,
+                        "-c".into(),
+                        "command -v bash >/dev/null 2>&1 && exec bash -i || exec sh -i".into(),
+                    ]),
                     None => c.extend(["/bin/sh".into(), "-l".into()]),
                 }
                 c
