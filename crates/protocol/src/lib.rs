@@ -165,7 +165,7 @@ pub struct Container {
     pub ports: Vec<String>,
     pub cpu_pct: Option<f32>,
     pub mem_bytes: Option<u64>,
-    /// Labels `glance.*` do contentor (name, url, icon, description, hide, parent…), sem o prefixo.
+    /// Labels `othrys.*` e `glance.*` do contentor (name, url, icon, group, description, hide…), sem o prefixo.
     #[serde(default)]
     pub glance: BTreeMap<String, String>,
 }

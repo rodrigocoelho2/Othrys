@@ -67,3 +67,29 @@ export function mode(m) {
 	for (let i = 0; i < 9; i++) out += m & (1 << (8 - i)) ? c[i] : '-';
 	return out;
 }
+
+function slug(s) {
+	return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+/** Same guess as the hub: icon names from a container's image and name. */
+export function iconFor(image, name) {
+	const c = [];
+	if (image) {
+		let img = image.split('@')[0];
+		const colon = img.lastIndexOf(':');
+		if (colon > img.lastIndexOf('/')) img = img.slice(0, colon);
+		const parts = img.split('/');
+		let last = parts[parts.length - 1];
+		if (['server', 'app', 'web', 'api', 'latest', 'website', 'webapi', 'core'].includes(last) && parts.length > 1) last = parts[parts.length - 2];
+		let base = slug(last);
+		for (const sfx of ['-ce', '-ee', '-oss', '-server']) if (base.endsWith(sfx)) base = base.slice(0, -sfx.length);
+		c.push(base);
+		const alias = { 'docker-socket-proxy': 'docker', mssql: 'microsoft-sql-server', cloudflared: 'cloudflare', 'qbittorrent-nox': 'qbittorrent' }[base];
+		if (alias) c.push(alias);
+	}
+	const n = slug(name ?? '');
+	c.push(n);
+	if (n.includes('-')) c.push(n.split('-')[0]);
+	return 'auto:' + [...new Set(c.filter(Boolean))].join(',');
+}

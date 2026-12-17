@@ -21,7 +21,7 @@ pub struct Config {
     pub web_dir: String,
     /// token -> nome do nó
     pub agent_tokens: HashMap<String, String>,
-    pub services_file: Option<String>,
+    /// glance.yml para a importação única (bookmarks e sites). Depois disso não é lido mais.
     pub glance_file: Option<String>,
     /// nó -> hosts/IPs que lhe pertencem (para etiquetar serviços)
     pub node_hosts: HashMap<String, Vec<String>>,
@@ -88,7 +88,6 @@ impl Config {
             data_dir: get("OTHRYS_DATA").unwrap_or_else(|| "./data".into()),
             web_dir: get("OTHRYS_WEB_DIR").unwrap_or_else(|| "./web/build".into()),
             agent_tokens,
-            services_file: get("OTHRYS_SERVICES"),
             glance_file: get("OTHRYS_GLANCE_CONFIG"),
             node_hosts,
             public_url: get("OTHRYS_PUBLIC_URL").unwrap_or_else(|| "http://localhost:7780".into()).trim_end_matches('/').to_string(),

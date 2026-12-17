@@ -60,6 +60,8 @@ pub struct App {
     /// Terminais abertos: sessão -> (nó, canal para o browser).
     pub terms: Mutex<HashMap<String, (String, mpsc::Sender<TermEvent>)>>,
     pub conn_seq: AtomicU64,
+    /// Acorda o ciclo de serviços quando a UI muda algum.
+    pub services_changed: tokio::sync::Notify,
 }
 
 pub enum TermEvent {
@@ -83,6 +85,7 @@ impl App {
             pending: Mutex::new(HashMap::new()),
             terms: Mutex::new(HashMap::new()),
             conn_seq: AtomicU64::new(1),
+            services_changed: tokio::sync::Notify::new(),
         }
     }
 

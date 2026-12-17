@@ -12,8 +12,9 @@ services:
     environment:
       OTHRYS_AGENT_TOKENS: ${OTHRYS_AGENT_TOKENS}
       OTHRYS_NODE_HOSTS: ${OTHRYS_NODE_HOSTS:-}
+      # Só para a importação única dos bookmarks/sites do Glance no 1.º arranque. Pode ficar
+      # ou sair: depois da importação o Othrys não volta a ler o Glance.
       OTHRYS_GLANCE_CONFIG: /glance/${GLANCE_CONFIG_FILE:-glance.yml}
-      OTHRYS_SERVICES: /config/services.yaml
       OTHRYS_PUBLIC_URL: ${OTHRYS_PUBLIC_URL}
       DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
@@ -22,8 +23,7 @@ services:
       TZ: Europe/Lisbon
     volumes:
       - ../../data:/data
-      - ../../config:/config:ro
-      - ${GLANCE_CONFIG_DIR:-../../config}:/glance:ro
+      - ${GLANCE_CONFIG_DIR:-../../data/no-glance}:/glance:ro
     mem_limit: 128m
 
   othrys-agent:

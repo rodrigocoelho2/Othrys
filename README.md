@@ -21,7 +21,9 @@ Control centre for the homelab: the **prometheus** and **atlas** nodes (Titans; 
 - **Node page** — 24 h charts, containers by stack with start / stop / restart and a console button.
 - **Files** — browse the folders in `OTHRYS_FILE_ROOTS` (e.g. `/volume1/docker`), edit text files (Ctrl+S), upload, download, create, rename, delete. Paths are resolved on the agent and anything outside those folders is refused (symlinks and `..` included). Saved files keep their owner and permissions; new files get the owner of their folder.
 - **Terminal** — a shell on the node (the agent enters the host with `nsenter` and runs `su - Rodas`) or a console inside any container (`docker exec`), in tabs.
-- **Services** come from `config/services.yaml`, container labels `glance.*`, Glance `monitor` widgets and, for everything else, the published ports of running containers (opened by the node IP from `OTHRYS_NODE_HOSTS`; SSH, database and game ports are skipped). Glance `bookmarks` show up as links.
+- **Services and links live in Othrys** (its SQLite database) and are edited in the app: Overview → Services → **Edit** to add, rename, regroup, change the icon of, hide or delete them. Running containers with published ports show up on their own, opened by the node IP (`OTHRYS_NODE_HOSTS`); SSH, database and game ports are skipped. Labels `othrys.name`, `othrys.url`, `othrys.icon`, `othrys.group`, `othrys.hide` on a container (or the same `glance.*` labels) override what is discovered.
+- **Icons** like Glance: `di:` [dashboard-icons](https://github.com/homarr-labs/dashboard-icons), `sh:` [selfh.st](https://selfh.st/icons/), `si:` simple-icons, or an image URL. Without one, Othrys guesses from the container image and name. Icons are downloaded once and kept in `data/icons`.
+- **No dependency on Glance.** On first start, if `OTHRYS_GLANCE_CONFIG` points at a `glance.yml`, its bookmarks and monitor sites are imported once into Othrys. After that Glance is never read again, so you can turn it off.
 - **Activity** — containers stopping, starting or being recreated by Watchtower, services going down, nodes disconnecting, and everything done in Othrys (actions, saved/deleted files, opened terminals).
 - **Access** — without Discord sign-in Othrys is read-only (no files, no terminal). With it, only the Discord users in `OTHRYS_DISCORD_ALLOWED_IDS` get in. Keep port 7780 on the LAN and Tailscale only.
 
@@ -37,7 +39,7 @@ sed -i "s/^PROMETHEUS_AGENT_TOKEN=.*/PROMETHEUS_AGENT_TOKEN=$TOKEN/" .env
 docker compose up -d --build
 ```
 
-Check `GLANCE_CONFIG_DIR` and `PROMETHEUS_FILE_ROOTS` in `.env`, then open **http://192.168.1.179:7780**. The first build compiles Rust and takes a few minutes on the NAS; later builds use the cache.
+Check `PROMETHEUS_FILE_ROOTS` in `.env` (and `GLANCE_CONFIG_DIR` if you want your Glance bookmarks imported once), then open **http://192.168.1.179:7780**. The first build compiles Rust and takes a few minutes on the NAS; later builds use the cache.
 
 ### Discord sign-in (reusing your other apps' Discord application)
 
@@ -67,7 +69,7 @@ Copy `data/` to Atlas to keep the history.
 
 ## Settings
 
-**Hub:** `OTHRYS_AGENT_TOKENS` (`node:token,…`, required), `OTHRYS_BIND` (`0.0.0.0:7780`), `OTHRYS_DATA` (`/data`), `OTHRYS_SERVICES`, `OTHRYS_GLANCE_CONFIG`, `OTHRYS_NODE_HOSTS` (`node=ip,ip;node=ip`), `OTHRYS_PUBLIC_URL`, `OTHRYS_RETENTION_DAYS` (7), `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `OTHRYS_DISCORD_ALLOWED_IDS` (usernames or IDs), `OTHRYS_SESSION_SECRET`.
+**Hub:** `OTHRYS_AGENT_TOKENS` (`node:token,…`, required), `OTHRYS_BIND` (`0.0.0.0:7780`), `OTHRYS_DATA` (`/data`), `OTHRYS_GLANCE_CONFIG` (one-time import), `OTHRYS_NODE_HOSTS` (`node=ip,ip;node=ip`), `OTHRYS_PUBLIC_URL`, `OTHRYS_RETENTION_DAYS` (7), `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `OTHRYS_DISCORD_ALLOWED_IDS` (usernames or IDs), `OTHRYS_SESSION_SECRET`.
 
 **Agent:** `OTHRYS_NODE`, `OTHRYS_AGENT_TOKEN` (both required), `OTHRYS_HUB_URL` (`ws://127.0.0.1:7780/agent/ws`), `OTHRYS_DISKS` (`/`), `OTHRYS_FILE_ROOTS` (empty = no file browser), `OTHRYS_TERMINAL` (`true`), `OTHRYS_SHELL_USER` (empty = root), `OTHRYS_SHELL_CMD` (overrides the node shell command), `OTHRYS_METRICS_SECONDS` (2), `OTHRYS_CONTAINERS_SECONDS` (10).
 
@@ -81,4 +83,4 @@ OTHRYS_NODE=dev OTHRYS_AGENT_TOKEN=<same token> OTHRYS_FILE_ROOTS=$PWD OTHRYS_SH
 cd web && npm install && npm run dev   # http://localhost:5173
 ```
 
-`cargo test` runs the tests (Glance import, file browser sandbox).
+`cargo test` runs the tests (Glance import, icon guesses, file browser sandbox).

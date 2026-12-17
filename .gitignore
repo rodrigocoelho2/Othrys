@@ -1,6 +1,5 @@
 /target
 /data
-/config/services.yaml
 .env
 web/node_modules
 web/build

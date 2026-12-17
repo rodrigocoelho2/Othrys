@@ -18,6 +18,7 @@
 	]);
 </script>
 
+<div class="bg" aria-hidden="true"></div>
 <div class="shell">
 	<nav class="side" aria-label="Main navigation">
 		<a class="brand" href="/">
@@ -74,9 +75,26 @@
 </div>
 
 <style>
-	.shell { min-height: 100vh; display: flex; flex-wrap: wrap; }
+	/* Moving grid, like Dexo's: two line layers drifting diagonally, fading out towards the bottom. */
+	.bg {
+		position: fixed; inset: -48px; z-index: 0; pointer-events: none;
+		background:
+			repeating-linear-gradient(0deg, rgba(130, 150, 185, 0.11) 0 1px, transparent 1px 48px),
+			repeating-linear-gradient(90deg, rgba(130, 150, 185, 0.11) 0 1px, transparent 1px 48px);
+		-webkit-mask-image: radial-gradient(ellipse 90% 75% at 55% 0%, #000 35%, transparent 100%);
+		mask-image: radial-gradient(ellipse 90% 75% at 55% 0%, #000 35%, transparent 100%);
+		animation: drift 14s linear infinite;
+		will-change: transform;
+	}
+	@keyframes drift { to { transform: translate(48px, 48px); } }
+	:global(body)::before {
+		content: ''; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+		background: linear-gradient(118deg, transparent 0 58%, rgba(90, 120, 190, 0.05) 58% 70%, transparent 70%);
+	}
+	@media (prefers-reduced-motion: reduce) { .bg { animation: none; } }
+	.shell { position: relative; z-index: 1; min-height: 100vh; display: flex; flex-wrap: wrap; }
 	.side {
-		flex: 1 1 232px; max-width: 100%; padding: 20px 14px; background: var(--side);
+		flex: 1 1 232px; max-width: 100%; padding: 20px 14px; background: rgba(15, 19, 26, 0.82); backdrop-filter: blur(2px);
 		border-right: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 4px;
 	}
 	@media (min-width: 900px) { .side { max-width: 232px; min-height: 100vh; position: sticky; top: 0; align-self: flex-start; height: 100vh; } }

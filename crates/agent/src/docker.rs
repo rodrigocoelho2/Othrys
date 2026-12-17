@@ -44,10 +44,12 @@ impl Docker {
                     .collect();
                 ports.sort();
                 ports.dedup();
-                let glance = labels
+                // Labels othrys.* e glance.* (as mesmas que o Glance usa), sem prefixo; othrys.* ganha.
+                let mut glance: std::collections::BTreeMap<String, String> = labels
                     .iter()
                     .filter_map(|(k, v)| k.strip_prefix("glance.").map(|k| (k.to_string(), v.clone())))
                     .collect();
+                glance.extend(labels.iter().filter_map(|(k, v)| k.strip_prefix("othrys.").map(|k| (k.to_string(), v.clone()))));
                 Container {
                     glance,
                     id: c.id.unwrap_or_default(),

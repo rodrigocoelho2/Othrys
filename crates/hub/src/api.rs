@@ -20,6 +20,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::{
+    db::StoredService,
     auth::{current_user, require_admin, require_user, require_view, Session},
     state::{App, Event, TermEvent},
 };
@@ -47,6 +48,88 @@ pub fn router() -> Router<Arc<App>> {
         .route("/nodes/{node}/files/rename", post(rename))
         .route("/nodes/{node}/files/delete", post(delete))
         .route("/nodes/{node}/terminal", get(terminal))
+        .route("/icon", get(crate::icons::handler))
+        .route("/services", post(create_service))
+        .route("/services/{id}", axum::routing::put(update_service).delete(delete_service))
+}
+
+// ---------- serviços e links (guardados no Othrys) ----------
+
+fn clean(mut s: StoredService) -> Result<StoredService, ApiError> {
+    s.name = s.name.trim().to_string();
+    s.url = s.url.trim().to_string();
+    if s.name.is_empty() || s.name.len() > 100 {
+        return Err(err(StatusCode::BAD_REQUEST, "name is required (max 100 characters)"));
+    }
+    if !(s.url.starts_with("http://") || s.url.starts_with("https://")) || url::Url::parse(&s.url).is_err() {
+        return Err(err(StatusCode::BAD_REQUEST, "url must start with http:// or https://"));
+    }
+    if s.kind != "service" && s.kind != "link" {
+        return Err(err(StatusCode::BAD_REQUEST, "kind must be service or link"));
+    }
+    let opt = |o: Option<String>| o.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    s.node = opt(s.node);
+    s.group = opt(s.group);
+    s.icon = opt(s.icon);
+    s.description = opt(s.description);
+    s.check_url = opt(s.check_url);
+    Ok(s)
+}
+
+async fn create_service(State(app): State<Arc<App>>, headers: HeaderMap, Json(body): Json<StoredService>) -> Response {
+    let user = match require_admin(&app, &headers) {
+        Ok(u) => u,
+        Err(e) => return e.into_response(),
+    };
+    let s = match clean(body) {
+        Ok(s) => s,
+        Err(e) => return e.into_response(),
+    };
+    match app.db.insert_service(&s) {
+        Ok(id) => {
+            let what = if s.hidden { "hid" } else { "added" };
+            app.log(s.node.as_deref(), "action", &format!("{} {what} {} {}", user.username, s.kind, s.name), Some(&user.username));
+            app.services_changed.notify_one();
+            Json(json!({ "ok": true, "id": id })).into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn update_service(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<i64>, Json(body): Json<StoredService>) -> Response {
+    let user = match require_admin(&app, &headers) {
+        Ok(u) => u,
+        Err(e) => return e.into_response(),
+    };
+    let s = match clean(body) {
+        Ok(s) => s,
+        Err(e) => return e.into_response(),
+    };
+    match app.db.update_service(id, &s) {
+        Ok(true) => {
+            app.log(s.node.as_deref(), "action", &format!("{} edited {} {}", user.username, s.kind, s.name), Some(&user.username));
+            app.services_changed.notify_one();
+            Json(json!({ "ok": true })).into_response()
+        }
+        Ok(false) => (StatusCode::NOT_FOUND, "unknown service").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn delete_service(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
+    let user = match require_admin(&app, &headers) {
+        Ok(u) => u,
+        Err(e) => return e.into_response(),
+    };
+    match app.db.delete_service(id) {
+        Ok(Some(s)) => {
+            app.log(s.node.as_deref(), "action", &format!("{} removed {} {}", user.username, s.kind, s.name), Some(&user.username));
+            app.services_changed.notify_one();
+            Json(json!({ "ok": true })).into_response()
+        }
+        Ok(None) => (StatusCode::NOT_FOUND, "unknown service").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }
 
 async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {

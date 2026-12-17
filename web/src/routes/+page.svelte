@@ -1,29 +1,72 @@
 <script>
-	import { app } from '#lib/store.svelte.js';
+	import { app, services as svcApi } from '#lib/store.svelte.js';
 	import { bytes, pct, uptime, ago, hostPort, nodeColor, levelColor, greeting, rate } from '#lib/format.js';
+	import Icon from '#lib/Icon.svelte';
+	import ServiceForm from '#lib/ServiceForm.svelte';
 
 	let filter = $state('all');
+	let editing = $state(false);
+	let form = $state(null); // { value, id? } while the add/edit form is open
+	let busy = $state(false);
+	let notice = $state(null);
+	let confirmDel = $state(null);
 
 	const online = $derived(app.nodes.filter((n) => n.connected).length);
 	const running = $derived(app.nodes.reduce((a, n) => a + n.containers.filter((c) => c.state === 'running').length, 0));
 	const q = $derived(app.query.trim().toLowerCase());
-	const svcAll = $derived(app.services.filter((s) => s.kind !== 'link'));
-	const services = $derived(
-		svcAll
-			.filter((s) => filter === 'all' || s.node === filter)
-			.filter((s) => !q || s.name.toLowerCase().includes(q) || s.url.toLowerCase().includes(q))
-	);
+	const match = (s) => !q || s.name.toLowerCase().includes(q) || s.url.toLowerCase().includes(q) || (s.group ?? '').toLowerCase().includes(q);
+	const svcAll = $derived(app.services.filter((s) => s.kind !== 'link' && !s.hidden));
+	const hidden = $derived(app.services.filter((s) => s.hidden));
 	const down = $derived(svcAll.filter((s) => s.status === 'down').length);
-	const linkGroups = $derived.by(() => {
-		const groups = new Map();
-		for (const l of app.services.filter((s) => s.kind === 'link')) {
-			if (q && !l.name.toLowerCase().includes(q)) continue;
-			const g = l.group ?? 'Links';
-			if (!groups.has(g)) groups.set(g, []);
-			groups.get(g).push(l);
+	const groupsOf = (list) => {
+		const m = new Map();
+		for (const s of list) {
+			const g = s.group ?? 'other';
+			if (!m.has(g)) m.set(g, []);
+			m.get(g).push(s);
 		}
-		return [...groups.entries()];
-	});
+		return [...m.entries()].sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || a[0].localeCompare(b[0]));
+	};
+	const serviceGroups = $derived(groupsOf(svcAll.filter((s) => filter === 'all' || s.node === filter).filter(match)));
+	const linkGroups = $derived(groupsOf(app.services.filter((s) => s.kind === 'link' && !s.hidden).filter(match)));
+	const allGroups = $derived([...new Set(app.services.map((s) => s.group).filter(Boolean))].sort());
+	const nodeNames = $derived(app.nodes.map((n) => n.name));
+
+	const fields = (s) => ({ kind: s.kind, name: s.name, url: s.url, node: s.node ?? '', group: s.group ?? '', icon: s.icon?.startsWith('auto:') ? '' : s.icon, description: s.description ?? '', check_url: s.check_url ?? '' });
+
+	function openAdd(kind) {
+		form = { value: { kind } };
+	}
+	function openEdit(s) {
+		form = { id: s.id, value: { ...fields(s), autoIcon: s.icon?.startsWith('auto:') ? s.icon : '' } };
+	}
+
+	async function run(p, ok) {
+		busy = true;
+		try {
+			await p;
+			notice = { ok: true, text: ok };
+			form = null;
+		} catch (e) {
+			notice = { ok: false, text: e.message };
+		}
+		busy = false;
+	}
+
+	// A discovered service (no id) is saved as an Othrys entry with the same URL, which then wins.
+	const save = (v) => run(form.id ? svcApi.update(form.id, v) : svcApi.create(v), `Saved ${v.name}`);
+	const hide = (s) =>
+		run(s.id ? svcApi.update(s.id, { ...fields(s), hidden: true }) : svcApi.create({ ...fields(s), icon: null, hidden: true }), `Hid ${s.name}`);
+	const unhide = (s) => run(svcApi.update(s.id, { ...fields(s), hidden: false }), `${s.name} is back`);
+	function remove(s) {
+		if (confirmDel !== s.id) {
+			confirmDel = s.id;
+			setTimeout(() => confirmDel === s.id && (confirmDel = null), 4000);
+			return;
+		}
+		confirmDel = null;
+		run(svcApi.remove(s.id), `Removed ${s.name}`);
+	}
 
 	function metricsOf(n) {
 		const m = n.metrics;
@@ -40,6 +83,7 @@
 	}
 
 	const kindColor = { ok: 'var(--green)', warn: 'var(--yellow)', error: 'var(--red)', action: 'var(--atlas)', info: 'var(--dim)' };
+	const dotColor = (s) => (s.status === 'up' ? 'var(--green)' : s.status === 'down' ? 'var(--red)' : '#5c6675');
 </script>
 
 <svelte:head><title>Othrys — Overview</title></svelte:head>
@@ -119,54 +163,106 @@
 				{#each app.nodes as n (n.name)}
 					<button type="button" class="chip" class:on={filter === n.name} style="color: {filter === n.name ? '' : nodeColor(n.name)}" onclick={() => (filter = n.name)}>{n.name}</button>
 				{/each}
+				{#if app.actionsEnabled}
+					<button type="button" class="btn sm" class:primary={editing} onclick={() => ((editing = !editing), (form = null))}>{editing ? 'Done' : 'Edit'}</button>
+				{/if}
 			</div>
 		</div>
-		{#if svcAll.length === 0}
-			<p class="dim" style="margin: 0">No services yet. Add glance.url labels to containers, a monitor widget in Glance, or a config/services.yaml.</p>
+
+		{#if notice}
+			<div class="notice" class:bad={!notice.ok}>{notice.text}<button type="button" class="chip" onclick={() => (notice = null)}>close</button></div>
 		{/if}
-		<div class="tiles">
-			{#each services as s (s.url)}
-				<a class="tile" href={s.url} target="_blank" rel="noopener noreferrer" title={s.description ?? ''}>
-					<div style="display: flex; align-items: center; gap: 6px; min-width: 0">
-						<span class="dot" style="background: {s.status === 'up' ? 'var(--green)' : s.status === 'down' ? 'var(--red)' : '#5c6675'}" title={s.status === 'up' ? `up (${s.http_status}, ${s.latency_ms} ms)` : 'not responding'}></span>
-						<span class="tname">{s.name}</span>
-					</div>
-					<span class="mono taddr" style="color: {s.node ? nodeColor(s.node) : 'var(--dim)'}">{hostPort(s.url)}</span>
-				</a>
-			{/each}
-		</div>
+		{#if editing}
+			<div class="editbar">
+				<button type="button" class="btn sm" onclick={() => openAdd('service')}>Add service</button>
+				<button type="button" class="btn sm" onclick={() => openAdd('link')}>Add link</button>
+				<span class="dim" style="font-size: 12px">Running containers with published ports show up on their own. Edit one to rename it or change its icon, or hide it.</span>
+			</div>
+		{/if}
+		{#if form}
+			{#key form}
+				<ServiceForm value={form.value} nodes={nodeNames} groups={allGroups} {busy} onsave={save} oncancel={() => (form = null)} />
+			{/key}
+		{/if}
+
+		{#if serviceGroups.length === 0}
+			<p class="dim" style="margin: 0">{q ? 'Nothing matches the search.' : 'No services yet. Running containers with published ports appear here, or add one with Edit → Add service.'}</p>
+		{/if}
+		{#each serviceGroups as [group, list] (group)}
+			<div class="group">
+				<div class="label">{group}</div>
+				<div class="tiles">
+					{#each list as s (s.url)}
+						<div class="tile-wrap" class:editing>
+							<a class="tile" href={s.url} target="_blank" rel="noopener noreferrer" title={s.description ?? (s.status === 'up' ? `up · ${s.http_status} · ${s.latency_ms} ms` : s.status === 'down' ? 'not responding' : '')}>
+								<Icon ref={s.icon} name={s.name} size={30} />
+								<div class="tinfo">
+									<div class="tname"><span class="dot" style="background: {dotColor(s)}"></span>{s.name}</div>
+									<span class="mono taddr" style="color: {s.node ? nodeColor(s.node) : 'var(--dim)'}">{hostPort(s.url)}</span>
+								</div>
+							</a>
+							{#if editing}
+								<div class="tedit">
+									<button type="button" class="ib" title="Edit" aria-label={`Edit ${s.name}`} onclick={() => openEdit(s)}>✎</button>
+									<button type="button" class="ib" title="Hide" aria-label={`Hide ${s.name}`} onclick={() => hide(s)}>⊘</button>
+									{#if s.id}<button type="button" class="ib" class:danger={confirmDel === s.id} title={confirmDel === s.id ? 'Click again to delete' : 'Delete'} aria-label={`Delete ${s.name}`} onclick={() => remove(s)}>×</button>{/if}
+								</div>
+							{/if}
+						</div>
+					{/each}
+				</div>
+			</div>
+		{/each}
+
+		{#if editing && hidden.length}
+			<div class="group">
+				<div class="label">Hidden</div>
+				<div class="hidden-list">
+					{#each hidden as s (s.id)}
+						<span class="hid"><span class="mono">{s.name}</span>
+							<button type="button" class="chip" onclick={() => unhide(s)}>show</button>
+						</span>
+					{/each}
+				</div>
+			</div>
+		{/if}
 	</section>
 
 	<div class="side-col">
-	<section class="card feed">
-		<h2 style="font-size: 15px">Activity</h2>
-		{#each app.activity.slice(0, 12) as a (a.id)}
-			<div class="ev">
-				<span class="dot" style="margin-top: 6px; background: {kindColor[a.kind] ?? 'var(--dim)'}"></span>
-				<div style="min-width: 0">
-					<div>{a.text}</div>
-					<div class="mono dim" style="font-size: 11px">{ago(a.ts)}{a.node ? ` · ${a.node}` : ''}</div>
-				</div>
-			</div>
-		{:else}
-			<p class="dim" style="margin: 0">Nothing yet.</p>
-		{/each}
-	</section>
-	{#if linkGroups.length}
 		<section class="card feed">
-			<h2 style="font-size: 15px">Links</h2>
-			{#each linkGroups as [group, links] (group)}
-				<div class="lgroup">
-					<div class="label">{group}</div>
-					<div class="links">
-						{#each links as l (l.url)}
-							<a class="lnk" href={l.url} target="_blank" rel="noopener noreferrer" title={l.url}>{l.name}</a>
-						{/each}
+			<h2 style="font-size: 15px">Activity</h2>
+			{#each app.activity.slice(0, 12) as a (a.id)}
+				<div class="ev">
+					<span class="dot" style="margin-top: 6px; background: {kindColor[a.kind] ?? 'var(--dim)'}"></span>
+					<div style="min-width: 0">
+						<div>{a.text}</div>
+						<div class="mono dim" style="font-size: 11px">{ago(a.ts)}{a.node ? ` · ${a.node}` : ''}</div>
 					</div>
 				</div>
+			{:else}
+				<p class="dim" style="margin: 0">Nothing yet.</p>
 			{/each}
 		</section>
-	{/if}
+		{#if linkGroups.length || editing}
+			<section class="card feed">
+				<h2 style="font-size: 15px">Links</h2>
+				{#each linkGroups as [group, links] (group)}
+					<div class="lgroup">
+						<div class="label">{group}</div>
+						<div class="links">
+							{#each links as l (l.url)}
+								{#if editing}
+									<button type="button" class="lnk" title="Edit" onclick={() => openEdit(l)}><Icon ref={l.icon} name={l.name} size={16} />{l.name} ✎</button>
+								{:else}
+									<a class="lnk" href={l.url} target="_blank" rel="noopener noreferrer" title={l.url}><Icon ref={l.icon} name={l.name} size={16} />{l.name}</a>
+								{/if}
+							{/each}
+						</div>
+					</div>
+				{/each}
+				{#if editing}<button type="button" class="btn sm" onclick={() => openAdd('link')}>Add link</button>{/if}
+			</section>
+		{/if}
 	</div>
 </div>
 
@@ -194,15 +290,29 @@
 	.services { flex: 2 1 520px; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
 	.shead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 	.chips { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; }
-	.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
-	.tile { display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line); text-decoration: none; color: var(--text); min-width: 0; }
+	.group { display: flex; flex-direction: column; gap: 8px; }
+	.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+	.tile-wrap { position: relative; min-width: 0; }
+	.tile { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line); text-decoration: none; color: var(--text); min-width: 0; height: 100%; }
+	.tinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+	.tname { display: flex; align-items: center; gap: 6px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.tedit { position: absolute; top: 50%; transform: translateY(-50%); right: 8px; display: flex; gap: 4px; }
+	.tile-wrap.editing .tile { padding-right: 96px; }
+	.ib { width: 24px; height: 24px; border-radius: 6px; border: 1px solid #2c3544; background: var(--panel); color: #c9d1dc; cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; }
+	.ib:hover { background: #222a36; color: #fff; }
+	.ib.danger { border-color: #7a3030; color: #ffb3b3; }
+	.editbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+	.notice { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 9px; background: #11241b; color: #7fe3b0; font-size: 13px; }
+	.notice.bad { background: #2a1a1a; color: #ffb3b3; }
+	.hidden-list { display: flex; flex-wrap: wrap; gap: 6px; }
+	.hid { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 4px 2px 10px; border-radius: 8px; background: var(--panel2); border: 1px dashed var(--line); }
+	.btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }
 	.tile:hover { border-color: #3a4558; color: #fff; }
-	.tname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.taddr { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.side-col { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 	.lgroup { display: flex; flex-direction: column; gap: 6px; }
 	.links { display: flex; flex-wrap: wrap; gap: 6px; }
-	.lnk { font-size: 12px; padding: 4px 10px; border-radius: 8px; background: var(--panel2); border: 1px solid var(--line); color: var(--text); text-decoration: none; }
+	.lnk { display: inline-flex; align-items: center; gap: 6px; font: 12px Inter, sans-serif; padding: 4px 10px 4px 6px; border-radius: 8px; background: var(--panel2); border: 1px solid var(--line); color: var(--text); text-decoration: none; cursor: pointer; }
 	.lnk:hover { border-color: #3a4558; color: #fff; }
 	.feed { min-width: 0; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 	.ev { display: flex; gap: 10px; font-size: 13px; line-height: 1.4; }

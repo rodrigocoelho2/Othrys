@@ -1,7 +1,8 @@
 <script>
 	import { page } from '$app/state';
 	import { app, containerAction, history } from '#lib/store.svelte.js';
-	import { bytes, pct, uptime, ago, nodeColor, rate } from '#lib/format.js';
+	import { bytes, pct, uptime, ago, nodeColor, rate, iconFor } from '#lib/format.js';
+	import Icon from '#lib/Icon.svelte';
 	import Spark from '#lib/Spark.svelte';
 
 	const name = $derived(page.params.name);
@@ -159,7 +160,7 @@
 					{#each containers as c (c.id)}
 						{@const st = STATE[c.state] ?? { label: c.state, color: '#5c6675', text: 'var(--muted)' }}
 						<tr>
-							<th scope="row"><span class="mono">{c.name}</span>{#if c.ports.length}<div class="mono dim ports">{c.ports.join(' · ')}</div>{/if}</th>
+							<th scope="row"><div class="cname"><Icon ref={c.glance?.icon ?? iconFor(c.image, c.name)} name={c.name} size={24} /><div><span class="mono">{c.name}</span>{#if c.ports.length}<div class="mono dim ports">{c.ports.join(' · ')}</div>{/if}</div></div></th>
 							<td class="muted">{c.stack ?? '—'}</td>
 							<td><span class="state" style="color: {st.text}"><span class="dot" style="background: {st.color}"></span>{st.label}</span><div class="dim small">{c.status}</div></td>
 							<td class="mono">{c.state === 'running' ? cpu(c.cpu_pct) : '—'}</td>
@@ -204,6 +205,7 @@
 	.t tbody th { text-align: left; font-weight: 500; }
 	.t tbody th, .t td { padding: 9px 14px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
 	.t tbody tr:last-child th, .t tbody tr:last-child td { border-bottom: 0; }
+	.cname { display: flex; align-items: center; gap: 10px; }
 	.state { display: inline-flex; align-items: center; gap: 6px; }
 	.small { font-size: 11px; }
 	.ports { font-size: 11px; margin-top: 2px; }

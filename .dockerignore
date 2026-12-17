@@ -3,6 +3,5 @@ web/node_modules
 web/build
 web/.svelte-kit
 data
-config
 .env
 .git

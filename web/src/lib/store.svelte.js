@@ -107,3 +107,18 @@ export const files = {
 			body: JSON.stringify(body)
 		}).then(json)
 };
+
+// ---------- services and links (stored in Othrys) ----------
+
+const send = (method, url, body) =>
+	fetch(url, {
+		method,
+		headers: { 'X-Othrys': '1', 'Content-Type': 'application/json' },
+		body: body ? JSON.stringify(body) : undefined
+	}).then(json);
+
+export const services = {
+	create: (s) => send('POST', '/api/services', s),
+	update: (id, s) => send('PUT', `/api/services/${id}`, s),
+	remove: (id) => send('DELETE', `/api/services/${id}`)
+};

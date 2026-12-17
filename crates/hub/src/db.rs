@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub struct Db(Mutex<Connection>);
 
@@ -28,6 +28,35 @@ pub struct Activity {
     pub actor: Option<String>,
 }
 
+/// Um serviço ou link guardado no Othrys (criado na UI, importado, ou uma correção a um serviço descoberto).
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct StoredService {
+    #[serde(default)]
+    pub id: i64,
+    /// "service" ou "link"
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    pub name: String,
+    pub url: String,
+    #[serde(default)]
+    pub node: Option<String>,
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub check_url: Option<String>,
+    /// Esconde também um serviço descoberto com o mesmo URL.
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+fn default_kind() -> String {
+    "service".into()
+}
+
 impl Db {
     pub fn open(dir: &str) -> Result<Self> {
         std::fs::create_dir_all(dir).with_context(|| format!("criar {dir}"))?;
@@ -46,7 +75,17 @@ impl Db {
                id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,
                node TEXT, kind TEXT NOT NULL, text TEXT NOT NULL, actor TEXT
              );
-             CREATE INDEX IF NOT EXISTS activity_ts ON activity(ts);",
+             CREATE INDEX IF NOT EXISTS activity_ts ON activity(ts);
+             CREATE TABLE IF NOT EXISTS services (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               kind TEXT NOT NULL DEFAULT 'service',
+               name TEXT NOT NULL, url TEXT NOT NULL,
+               node TEXT, grp TEXT, icon TEXT, description TEXT, check_url TEXT,
+               hidden INTEGER NOT NULL DEFAULT 0,
+               sort INTEGER NOT NULL DEFAULT 0,
+               created INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
         Ok(Self(Mutex::new(conn)))
     }
@@ -99,6 +138,64 @@ impl Db {
             Ok(Activity { id: r.get(0)?, ts: r.get(1)?, node: r.get(2)?, kind: r.get(3)?, text: r.get(4)?, actor: r.get(5)? })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn services(&self) -> Result<Vec<StoredService>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, kind, name, url, node, grp, icon, description, check_url, hidden FROM services ORDER BY sort, id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(StoredService {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                name: r.get(2)?,
+                url: r.get(3)?,
+                node: r.get(4)?,
+                group: r.get(5)?,
+                icon: r.get(6)?,
+                description: r.get(7)?,
+                check_url: r.get(8)?,
+                hidden: r.get::<_, i64>(9)? != 0,
+            })
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn insert_service(&self, s: &StoredService) -> Result<i64> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO services (kind, name, url, node, grp, icon, description, check_url, hidden, created)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![s.kind, s.name, s.url, s.node, s.group, s.icon, s.description, s.check_url, s.hidden as i64, crate::state::now()],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn update_service(&self, id: i64, s: &StoredService) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE services SET kind=?2, name=?3, url=?4, node=?5, grp=?6, icon=?7, description=?8, check_url=?9, hidden=?10 WHERE id=?1",
+            params![id, s.kind, s.name, s.url, s.node, s.group, s.icon, s.description, s.check_url, s.hidden as i64],
+        )?;
+        Ok(n > 0)
+    }
+
+    pub fn delete_service(&self, id: i64) -> Result<Option<StoredService>> {
+        let found = self.services()?.into_iter().find(|s| s.id == id);
+        self.conn().execute("DELETE FROM services WHERE id=?1", params![id])?;
+        Ok(found)
+    }
+
+    pub fn setting(&self, key: &str) -> Option<String> {
+        self.conn().query_row("SELECT value FROM settings WHERE key=?1", params![key], |r| r.get(0)).ok()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
     }
 
     pub fn prune(&self, before: i64) -> Result<()> {

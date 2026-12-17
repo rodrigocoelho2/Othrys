@@ -1,119 +1,184 @@
-//! Lista de serviços e links. Vem de três sítios, lidos de novo a cada ciclo:
-//! - config/services.yaml do Othrys (ganha aos outros quando o URL é igual);
-//! - labels `glance.*` dos contentores (as mesmas que o widget docker-containers do Glance usa);
-//! - glance.yml: sites dos widgets `monitor` (serviços) e links dos `bookmarks` (só links, sem verificação).
+//! Serviços e links. O Othrys é a fonte: ficam na base de dados dele e editam-se na UI.
+//! A lista que se vê junta, por esta ordem (o primeiro com um URL ganha):
+//! 1. os guardados no Othrys (incluindo correções e "esconder" de serviços descobertos);
+//! 2. labels `othrys.*` (ou `glance.*`) dos contentores;
+//! 3. portas publicadas dos contentores a correr, abertas pelo IP do nó.
+//! O glance.yml só é lido UMA vez, no primeiro arranque, para importar bookmarks e sites.
 
 use std::{collections::HashMap, path::Path, sync::Arc, time::{Duration, Instant}};
 
 use futures_util::future::join_all;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_yaml::Value;
-use tracing::warn;
+use tracing::{info, warn};
 
-use crate::state::{now, App, Event};
+use crate::{
+    db::StoredService,
+    state::{now, App, Event},
+};
 
-#[derive(Deserialize, Clone, Debug)]
+/// Entrada lida do glance.yml (só usada na importação).
+#[derive(Clone, Debug)]
 pub struct ServiceDef {
     pub name: String,
     pub url: String,
-    #[serde(default)]
     pub node: Option<String>,
-    #[serde(default)]
     pub group: Option<String>,
-    #[serde(default)]
     pub icon: Option<String>,
-    /// URL a usar só para a verificação, se for diferente da que abre.
-    #[serde(default, alias = "check-url")]
     pub check_url: Option<String>,
-    #[serde(skip)]
-    pub source: &'static str,
-    /// "service" (verificado) ou "link" (bookmark, só abre).
-    #[serde(skip, default = "service_kind")]
     pub kind: &'static str,
-}
-
-fn service_kind() -> &'static str {
-    "service"
-}
-
-#[derive(Deserialize)]
-struct ServicesFile {
-    #[serde(default)]
-    services: Vec<ServiceDef>,
 }
 
 #[derive(Serialize, Clone, Debug)]
 pub struct ServiceView {
+    /// Id na base de dados do Othrys; None = descoberto (labels ou portas).
+    pub id: Option<i64>,
+    pub kind: String,
     pub name: String,
     pub url: String,
     pub node: Option<String>,
     pub group: Option<String>,
-    pub icon: Option<String>,
-    pub source: &'static str,
-    pub kind: &'static str,
+    /// Referência do ícone: di:nome, sh:nome, si:nome, https://…, ou auto:a,b
+    pub icon: String,
     pub description: Option<String>,
-    /// up, down, link
+    /// othrys, labels, ports
+    pub source: &'static str,
+    pub hidden: bool,
+    /// up, down, link, hidden
     pub status: &'static str,
     pub http_status: Option<u16>,
     pub latency_ms: Option<u64>,
     pub checked_at: i64,
+    #[serde(skip)]
+    pub check_url: Option<String>,
 }
 
-pub async fn load_defs(app: &App) -> Vec<(ServiceDef, Option<String>)> {
-    let mut defs: Vec<ServiceDef> = Vec::new();
-    let mut descriptions: HashMap<String, String> = HashMap::new();
-    if let Some(path) = &app.cfg.services_file {
-        match std::fs::read_to_string(path) {
-            Ok(text) => match serde_yaml::from_str::<ServicesFile>(&text) {
-                Ok(f) => defs.extend(f.services.into_iter().map(|mut d| {
-                    d.source = "othrys";
-                    d
-                })),
-                Err(e) => warn!("{path}: invalid YAML: {e}"),
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => warn!("read {path}: {e}"),
+/// Portas que não são HTTP (SSH, bases de dados, DNS, Minecraft…): não viram serviços.
+const NOT_HTTP: &[u16] = &[21, 22, 25, 53, 1433, 1883, 3306, 5432, 5672, 6379, 25565, 27017];
+
+fn same_url(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'))
+}
+
+fn slug(s: &str) -> String {
+    let mut out = String::new();
+    for ch in s.to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
         }
     }
-    // Labels glance.* dos contentores, como o widget docker-containers do Glance.
-    for (node, n) in app.nodes.read().await.iter() {
+    out.trim_end_matches('-').to_string()
+}
+
+/// Nomes de ícone prováveis a partir da imagem e do nome do contentor (ou do serviço).
+pub fn icon_candidates(image: Option<&str>, name: &str) -> String {
+    let mut c: Vec<String> = Vec::new();
+    if let Some(image) = image {
+        let no_tag = image.split(['@']).next().unwrap_or(image);
+        let no_tag = match no_tag.rsplit_once(':') {
+            Some((a, b)) if !b.contains('/') => a,
+            _ => no_tag,
+        };
+        let parts: Vec<&str> = no_tag.split('/').collect();
+        let mut last = parts.last().copied().unwrap_or("");
+        if ["server", "app", "web", "api", "latest", "website", "webapi", "core"].contains(&last) && parts.len() > 1 {
+            last = parts[parts.len() - 2];
+        }
+        let mut base = slug(last);
+        for suffix in ["-ce", "-ee", "-oss", "-server"] {
+            if let Some(b) = base.strip_suffix(suffix) {
+                base = b.to_string();
+            }
+        }
+        let alias = match base.as_str() {
+            "docker-socket-proxy" => Some("docker"),
+            "mssql" => Some("microsoft-sql-server"),
+            "cloudflared" => Some("cloudflare"),
+            "qbittorrent-nox" => Some("qbittorrent"),
+            _ => None,
+        };
+        c.push(base.clone());
+        if let Some(a) = alias {
+            c.push(a.to_string());
+        }
+    }
+    let n = slug(name);
+    c.push(n.clone());
+    if let Some((first, _)) = n.split_once('-') {
+        c.push(first.to_string());
+    }
+    c.retain(|x| !x.is_empty());
+    c.dedup();
+    let mut seen = Vec::new();
+    for x in c {
+        if !seen.contains(&x) {
+            seen.push(x);
+        }
+    }
+    format!("auto:{}", seen.join(","))
+}
+
+/// Junta guardados + labels + portas. Sem verificações de rede.
+pub async fn collect(app: &App) -> Vec<ServiceView> {
+    let stored = app.db.services().unwrap_or_default();
+    let mut out: Vec<ServiceView> = stored
+        .into_iter()
+        .map(|s| ServiceView {
+            id: Some(s.id),
+            icon: s.icon.clone().filter(|i| !i.trim().is_empty()).unwrap_or_else(|| icon_candidates(None, &s.name)),
+            kind: s.kind,
+            name: s.name,
+            url: s.url,
+            node: s.node,
+            group: s.group,
+            description: s.description,
+            source: "othrys",
+            hidden: s.hidden,
+            status: "unknown",
+            http_status: None,
+            latency_ms: None,
+            checked_at: 0,
+            check_url: s.check_url,
+        })
+        .collect();
+    let taken = |out: &Vec<ServiceView>, url: &str| out.iter().any(|x| same_url(&x.url, url));
+
+    let nodes = app.nodes.read().await;
+    // Labels othrys.* (ou glance.*, as mesmas que o Glance usava) nos contentores.
+    for (node, n) in nodes.iter() {
         for c in &n.containers {
+            // O agente junta othrys.* e glance.* (othrys.* ganha) neste mapa, sem o prefixo.
             let g = &c.glance;
-            let Some(url) = g.get("url").filter(|u| u.starts_with("http")) else { continue };
-            if g.get("hide").is_some_and(|h| h == "true") || defs.iter().any(|x| same_url(&x.url, url)) {
+            let Some(url) = g.get("url").filter(|u| u.starts_with("http")).cloned() else { continue };
+            if g.get("hide").is_some_and(|h| h == "true") || taken(&out, &url) {
                 continue;
             }
-            if let Some(d) = g.get("description") {
-                descriptions.insert(url.clone(), d.clone());
-            }
-            defs.push(ServiceDef {
-                name: g.get("name").cloned().unwrap_or_else(|| c.name.clone()),
-                url: url.clone(),
+            let name = g.get("name").cloned().unwrap_or_else(|| c.name.clone());
+            out.push(ServiceView {
+                id: None,
+                kind: "service".into(),
+                icon: g.get("icon").cloned().unwrap_or_else(|| icon_candidates(Some(&c.image), &c.name)),
+                name,
+                url,
                 node: Some(node.clone()),
-                group: g.get("parent").cloned().or_else(|| c.stack.clone()),
-                icon: g.get("icon").cloned(),
+                group: g.get("group").or_else(|| g.get("parent")).cloned().or_else(|| c.stack.clone()),
+                description: g.get("description").cloned(),
+                source: "labels",
+                hidden: false,
+                status: "unknown",
+                http_status: None,
+                latency_ms: None,
+                checked_at: 0,
                 check_url: None,
-                source: "glance-labels",
-                kind: "service",
             });
         }
     }
-    if let Some(path) = &app.cfg.glance_file {
-        let mut found = Vec::new();
-        read_glance(Path::new(path), &mut found, 0);
-        for d in found {
-            if !defs.iter().any(|x| same_url(&x.url, &d.url)) {
-                defs.push(d);
-            }
-        }
-    }
-    // Por fim, as portas publicadas dos contentores a correr, abertas pelo IP do nó.
-    for (node, n) in app.nodes.read().await.iter() {
+    // Portas publicadas dos contentores a correr.
+    for (node, n) in nodes.iter() {
         let Some(host) = app.cfg.node_hosts.get(node).and_then(|h| h.first()) else { continue };
         for c in n.containers.iter().filter(|c| c.state == "running") {
-            if c.glance.get("hide").is_some_and(|h| h == "true") {
-                continue;
-            }
             let mut first = true;
             for p in &c.ports {
                 let Some((public, private)) = p.split_once("->") else { continue };
@@ -123,39 +188,76 @@ pub async fn load_defs(app: &App) -> Vec<(ServiceDef, Option<String>)> {
                 }
                 let scheme = if [443, 8443, 9443].contains(&private) { "https" } else { "http" };
                 let url = format!("{scheme}://{host}:{public}");
-                if defs.iter().any(|x| same_url(&x.url, &url)) {
+                if taken(&out, &url) {
+                    first = false;
                     continue;
                 }
-                defs.push(ServiceDef {
+                out.push(ServiceView {
+                    id: None,
+                    kind: "service".into(),
                     name: if first { c.name.clone() } else { format!("{} :{public}", c.name) },
                     url,
                     node: Some(node.clone()),
                     group: c.stack.clone(),
-                    icon: None,
+                    icon: icon_candidates(Some(&c.image), &c.name),
+                    description: None,
+                    source: "ports",
+                    hidden: false,
+                    status: "unknown",
+                    http_status: None,
+                    latency_ms: None,
+                    checked_at: 0,
                     check_url: None,
-                    source: "docker-ports",
-                    kind: "service",
                 });
                 first = false;
             }
         }
     }
-    defs.into_iter()
-        .map(|mut d| {
-            if d.node.is_none() {
-                d.node = url::Url::parse(&d.url).ok().and_then(|u| u.host_str().and_then(|h| app.cfg.node_for_host(h)));
-            }
-            let desc = descriptions.get(&d.url).cloned();
-            (d, desc)
-        })
-        .collect()
+    drop(nodes);
+    for v in out.iter_mut() {
+        if v.node.is_none() {
+            v.node = url::Url::parse(&v.url).ok().and_then(|u| u.host_str().and_then(|h| app.cfg.node_for_host(h)));
+        }
+    }
+    out
 }
 
-/// Portas que não são HTTP (SSH, bases de dados, DNS, Minecraft…): não viram serviços.
-const NOT_HTTP: &[u16] = &[21, 22, 25, 53, 1433, 1883, 3306, 5432, 5672, 6379, 25565, 27017];
-
-fn same_url(a: &str, b: &str) -> bool {
-    a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'))
+/// Importa do glance.yml uma única vez (fica marcado na base de dados).
+pub fn import_glance_once(app: &App) {
+    let Some(path) = &app.cfg.glance_file else { return };
+    if app.db.setting("glance_imported").is_some() {
+        return;
+    }
+    if !Path::new(path).exists() {
+        return;
+    }
+    let mut found = Vec::new();
+    read_glance(Path::new(path), &mut found, 0);
+    let existing = app.db.services().unwrap_or_default();
+    let (mut services, mut links) = (0, 0);
+    for d in found {
+        if existing.iter().any(|e| same_url(&e.url, &d.url)) {
+            continue;
+        }
+        let s = StoredService {
+            id: 0,
+            kind: d.kind.to_string(),
+            name: d.name,
+            url: d.url,
+            node: d.node,
+            group: d.group,
+            icon: d.icon,
+            description: None,
+            check_url: d.check_url,
+            hidden: false,
+        };
+        if app.db.insert_service(&s).is_ok() {
+            if d.kind == "link" { links += 1 } else { services += 1 }
+        }
+    }
+    let _ = app.db.set_setting("glance_imported", &now().to_string());
+    info!(services, links, "imported from Glance (one time)");
+    app.log(None, "info", &format!("Imported {services} services and {links} links from Glance. Othrys no longer reads Glance."), None);
 }
 
 /// Lê o glance.yml (e os ficheiros `$include`): só os widgets `monitor` (serviços) e `bookmarks` (links).
@@ -215,7 +317,6 @@ fn walk(v: &Value, dir: &Path, out: &mut Vec<ServiceDef>, depth: usize) {
                             group: group.clone(),
                             icon: str_of(site, "icon"),
                             check_url: str_of(site, "check-url"),
-                            source: "glance",
                             kind: "service",
                         });
                     }
@@ -235,8 +336,7 @@ fn walk(v: &Value, dir: &Path, out: &mut Vec<ServiceDef>, depth: usize) {
                                 group: group.clone(),
                                 icon: str_of(link, "icon"),
                                 check_url: None,
-                                source: "glance",
-                                kind: "link",
+                                    kind: "link",
                             });
                         }
                     }
@@ -255,23 +355,27 @@ fn walk(v: &Value, dir: &Path, out: &mut Vec<ServiceDef>, depth: usize) {
 }
 
 pub async fn run(app: Arc<App>) {
+    import_glance_once(&app);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         // Serviços internos com certificados próprios: só verificamos se respondem.
         .danger_accept_invalid_certs(true)
         .redirect(reqwest::redirect::Policy::limited(3))
         .build()
-        .expect("cliente http");
+        .expect("http client");
     let mut previous: HashMap<String, &'static str> = HashMap::new();
-    // Dá tempo aos agentes de enviarem os contentores (labels glance.*) antes da 1.ª verificação.
+    // Dá tempo aos agentes de enviarem os contentores antes da 1.ª verificação.
     tokio::time::sleep(Duration::from_secs(5)).await;
     let mut tick = tokio::time::interval(Duration::from_secs(30));
     loop {
-        tick.tick().await;
-        let defs = load_defs(&app).await;
-        let views: Vec<ServiceView> = join_all(defs.into_iter().map(|(d, desc)| check(&client, d, desc))).await;
-
-        for v in views.iter().filter(|v| v.kind == "service") {
+        tokio::select! {
+            _ = tick.tick() => {}
+            // Alguém mudou um serviço na UI: atualizar já.
+            _ = app.services_changed.notified() => {}
+        }
+        let views = collect(&app).await;
+        let views: Vec<ServiceView> = join_all(views.into_iter().map(|v| check(&client, v))).await;
+        for v in views.iter().filter(|v| v.kind == "service" && !v.hidden) {
             let before = previous.insert(v.url.clone(), v.status);
             match (before, v.status) {
                 (Some("up"), "down") => app.log(v.node.as_deref(), "error", &format!("{} stopped responding", v.name), None),
@@ -284,53 +388,42 @@ pub async fn run(app: Arc<App>) {
     }
 }
 
-async fn check(client: &reqwest::Client, d: ServiceDef, description: Option<String>) -> ServiceView {
-    if d.kind == "link" {
-        return ServiceView {
-            name: d.name,
-            url: d.url,
-            node: d.node,
-            group: d.group,
-            icon: d.icon,
-            source: d.source,
-            kind: d.kind,
-            description,
-            status: "link",
-            http_status: None,
-            latency_ms: None,
-            checked_at: now(),
-        };
+async fn check(client: &reqwest::Client, mut v: ServiceView) -> ServiceView {
+    v.checked_at = now();
+    if v.hidden {
+        v.status = "hidden";
+        return v;
     }
-    let target = d.check_url.clone().unwrap_or_else(|| d.url.clone());
+    if v.kind == "link" {
+        v.status = "link";
+        return v;
+    }
+    let target = v.check_url.clone().unwrap_or_else(|| v.url.clone());
     let start = Instant::now();
-    let res = client.get(&target).send().await;
-    let latency = start.elapsed().as_millis() as u64;
-    let (status, http_status, latency_ms) = match res {
+    match client.get(&target).send().await {
         Ok(r) => {
             let code = r.status().as_u16();
-            (if code < 500 { "up" } else { "down" }, Some(code), Some(latency))
+            v.status = if code < 500 { "up" } else { "down" };
+            v.http_status = Some(code);
+            v.latency_ms = Some(start.elapsed().as_millis() as u64);
         }
-        Err(_) => ("down", None, None),
-    };
-    ServiceView {
-        name: d.name,
-        url: d.url,
-        node: d.node,
-        group: d.group,
-        icon: d.icon,
-        source: d.source,
-        kind: d.kind,
-        description,
-        status,
-        http_status,
-        latency_ms,
-        checked_at: now(),
+        Err(_) => v.status = "down",
     }
+    v
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icon_names_from_images() {
+        assert_eq!(icon_candidates(Some("lscr.io/linuxserver/sonarr:latest"), "sonarr"), "auto:sonarr");
+        assert_eq!(icon_candidates(Some("vaultwarden/server:latest"), "vaultwarden"), "auto:vaultwarden");
+        assert_eq!(icon_candidates(Some("portainer/portainer-ce:latest"), "portainer"), "auto:portainer");
+        assert_eq!(icon_candidates(Some("kardia-website:latest"), "kardia-website"), "auto:kardia-website,kardia");
+        assert_eq!(icon_candidates(Some("mcr.microsoft.com/mssql/server:2022-latest"), "shared-sql"), "auto:mssql,microsoft-sql-server,shared-sql,shared");
+    }
 
     #[test]
     fn reads_only_monitor_sites_and_bookmarks() {
