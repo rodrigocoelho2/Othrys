@@ -13,6 +13,7 @@ use serde_yaml::Value;
 use tracing::{info, warn};
 
 use crate::{
+    catalog,
     db::StoredService,
     state::{now, App, Event},
 };
@@ -41,8 +42,11 @@ pub struct ServiceView {
     /// Referência do ícone: di:nome, sh:nome, si:nome, https://…, ou auto:a,b
     pub icon: String,
     pub description: Option<String>,
-    /// othrys, labels, ports
+    /// othrys (criado à mão) ou app (segue um app de contentores)
     pub source: &'static str,
+    /// Estado do app que o cartão segue: running, stopped, restarting, missing, unknown.
+    pub state: Option<&'static str>,
+    pub container: Option<String>,
     pub hidden: bool,
     /// up, down, link, hidden
     pub status: &'static str,
@@ -155,99 +159,185 @@ pub fn icon_candidates(image: Option<&str>, name: &str) -> String {
     format!("auto:{}", seen.join(","))
 }
 
-/// Junta guardados + labels + portas. Sem verificações de rede.
+/// Um app descoberto: um contentor, ou os contentores de um stack com o mesmo prefixo
+/// (kardia-website + kardia-webapi + kardia-db-deploy = "kardia").
+struct AppGroup<'a> {
+    key: String,
+    node: String,
+    containers: Vec<&'a othrys_protocol::Container>,
+}
+
+fn group_key(c: &othrys_protocol::Container) -> String {
+    if let Some(stack) = &c.stack {
+        let n = c.name.as_str();
+        if n == stack || n.starts_with(&format!("{stack}-")) || n.starts_with(&format!("{stack}_")) {
+            return stack.clone();
+        }
+    }
+    c.name.clone()
+}
+
+fn groups<'a>(nodes: &'a std::collections::BTreeMap<String, crate::state::NodeState>) -> Vec<AppGroup<'a>> {
+    let mut out: Vec<AppGroup> = Vec::new();
+    for (node, n) in nodes {
+        for c in &n.containers {
+            let key = group_key(c);
+            match out.iter_mut().find(|g| g.key == key && &g.node == node) {
+                Some(g) => g.containers.push(c),
+                None => out.push(AppGroup { key, node: node.clone(), containers: vec![c] }),
+            }
+        }
+    }
+    out
+}
+
+/// Estado de um app: running se algum contentor (tirando os que correm uma vez) está a correr.
+fn group_state(containers: &[&othrys_protocol::Container]) -> &'static str {
+    let main: Vec<_> = containers.iter().filter(|c| !catalog::one_shot(&c.name)).collect();
+    if main.is_empty() {
+        return "missing";
+    }
+    if main.iter().any(|c| c.state == "running") {
+        "running"
+    } else if main.iter().any(|c| c.state == "restarting") {
+        "restarting"
+    } else {
+        "stopped"
+    }
+}
+
+/// Melhor URL do app: o contentor "web" primeiro, a porta preferida do catálogo, nunca portas não-HTTP.
+fn group_url(app: &App, g: &AppGroup, preferred: Option<u16>) -> (Option<String>, Option<u16>) {
+    let Some(host) = app.cfg.node_hosts.get(&g.node).and_then(|h| h.first()) else { return (None, None) };
+    let mut cs: Vec<_> = g.containers.iter().filter(|c| !catalog::one_shot(&c.name)).collect();
+    cs.sort_by_key(|c| !["website", "web", "frontend", "ui"].iter().any(|w| c.name.contains(w)));
+    let mut other_port = None;
+    for c in cs {
+        let mut ports: Vec<(u16, u16)> = c
+            .ports
+            .iter()
+            .filter_map(|p| p.split_once("->"))
+            .filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
+            .collect();
+        if let Some(pref) = preferred {
+            ports.sort_by_key(|(_, private)| *private != pref);
+        }
+        for (public, private) in ports {
+            if NOT_HTTP.contains(&private) || NOT_HTTP.contains(&public) {
+                other_port.get_or_insert(public);
+                continue;
+            }
+            let scheme = if [443, 8443, 9443].contains(&private) { "https" } else { "http" };
+            return (Some(format!("{scheme}://{host}:{public}")), None);
+        }
+    }
+    (None, other_port)
+}
+
+/// Regista no Othrys os apps novos (a correr ou parados). Depois disso são cartões normais,
+/// que se editam na UI; um app que desapareça fica como "not deployed".
+fn sync_apps(app: &App, nodes: &std::collections::BTreeMap<String, crate::state::NodeState>) {
+    let stored = app.db.services().unwrap_or_default();
+    for g in groups(nodes) {
+        if catalog::NOISE.contains(&g.key.as_str()) || group_state(&g.containers) == "missing" {
+            continue;
+        }
+        // Já registado (mesmo que escondido)? Só completa o URL se ainda não tinha.
+        if let Some(existing) = stored.iter().find(|s| s.container.as_deref() == Some(g.key.as_str()) && s.node.as_deref().is_none_or(|n| n == g.node)) {
+            if existing.url.is_empty() {
+                if let (Some(url), _) = group_url(app, &g, catalog::lookup(&g.key).and_then(|k| k.port)) {
+                    let _ = app.db.set_url(existing.id, &url);
+                }
+            }
+            continue;
+        }
+        // Labels othrys.* / glance.* do contentor principal.
+        let labels = g.containers.iter().find(|c| !c.glance.is_empty()).map(|c| &c.glance);
+        let lab = |k: &str| labels.and_then(|l| l.get(k)).cloned();
+        if lab("hide").is_some_and(|h| h == "true") {
+            continue;
+        }
+        let image = g.containers.iter().find(|c| !catalog::one_shot(&c.name)).map(|c| c.image.clone());
+        let known = catalog::lookup(&g.key).or_else(|| {
+            image.as_deref().and_then(|i| icon_candidates(Some(i), "").strip_prefix("auto:").and_then(|n| n.split(',').next()).and_then(catalog::lookup))
+        });
+        let (url, other_port) = group_url(app, &g, known.as_ref().and_then(|k| k.port));
+        let url = lab("url").or(url).unwrap_or_default();
+        // Um serviço antigo com o mesmo URL (editado ou escondido) passa a seguir este app.
+        if !url.is_empty() {
+            if let Some(old) = stored.iter().find(|s| s.container.is_none() && same_url(&s.url, &url)) {
+                let _ = app.db.set_container(old.id, &g.key);
+                continue;
+            }
+        }
+        let main = g.containers.iter().find(|c| !catalog::one_shot(&c.name)).copied();
+        let s = StoredService {
+            id: 0,
+            kind: "service".into(),
+            name: lab("name").or_else(|| known.as_ref().map(|k| k.name.to_string())).unwrap_or_else(|| pretty_name(&g.key)),
+            url,
+            node: Some(g.node.clone()),
+            group: lab("group")
+                .or_else(|| known.as_ref().map(|k| k.category.to_string()))
+                .or_else(|| main.and_then(|c| c.stack.clone()))
+                .or(Some("other".into())),
+            icon: lab("icon").or_else(|| Some(icon_candidates(image.as_deref(), &g.key))),
+            description: lab("description")
+                .or_else(|| known.as_ref().and_then(|k| k.desc.map(str::to_string)))
+                .or_else(|| other_port.map(|p| format!("Port {p}"))),
+            check_url: None,
+            hidden: false,
+            container: Some(g.key.clone()),
+        };
+        if app.db.insert_service(&s).is_ok() {
+            info!(app = %g.key, node = %g.node, "new app on the services board");
+        }
+    }
+}
+
+/// Lista para o quadro: o que está guardado no Othrys, com o estado de cada app.
 pub async fn collect(app: &App) -> Vec<ServiceView> {
+    let nodes = app.nodes.read().await;
+    // Só regista apps novos quando todos os nós ligados já mandaram a lista de contentores.
+    if nodes.values().all(|n| !n.connected || n.containers_known) {
+        sync_apps(app, &nodes);
+    }
+    let all = groups(&nodes);
     let stored = app.db.services().unwrap_or_default();
     let mut out: Vec<ServiceView> = stored
         .into_iter()
-        .map(|s| ServiceView {
-            id: Some(s.id),
-            icon: s.icon.clone().filter(|i| !i.trim().is_empty()).unwrap_or_else(|| icon_candidates(None, &s.name)),
-            kind: s.kind,
-            name: s.name,
-            url: s.url,
-            node: s.node,
-            group: s.group,
-            description: s.description,
-            source: "othrys",
-            hidden: s.hidden,
-            status: "unknown",
-            http_status: None,
-            latency_ms: None,
-            checked_at: 0,
-            check_url: s.check_url,
-        })
-        .collect();
-    let taken = |out: &Vec<ServiceView>, url: &str| out.iter().any(|x| same_url(&x.url, url));
-
-    let nodes = app.nodes.read().await;
-    // Labels othrys.* (ou glance.*, as mesmas que o Glance usava) nos contentores.
-    for (node, n) in nodes.iter() {
-        for c in &n.containers {
-            // O agente junta othrys.* e glance.* (othrys.* ganha) neste mapa, sem o prefixo.
-            let g = &c.glance;
-            let Some(url) = g.get("url").filter(|u| u.starts_with("http")).cloned() else { continue };
-            if g.get("hide").is_some_and(|h| h == "true") || taken(&out, &url) {
-                continue;
-            }
-            let name = g.get("name").cloned().unwrap_or_else(|| pretty_name(&c.name));
-            out.push(ServiceView {
-                id: None,
-                kind: "service".into(),
-                icon: g.get("icon").cloned().unwrap_or_else(|| icon_candidates(Some(&c.image), &c.name)),
-                name,
-                url,
-                node: Some(node.clone()),
-                group: g.get("group").or_else(|| g.get("parent")).cloned().or_else(|| c.stack.clone()),
-                description: g.get("description").cloned(),
-                source: "labels",
-                hidden: false,
+        .map(|s| {
+            let state = s.container.as_ref().map(|key| {
+                let node_ok = s.node.as_ref().map(|n| nodes.get(n).is_some_and(|x| x.connected && x.containers_known)).unwrap_or(true);
+                if !node_ok {
+                    return "unknown";
+                }
+                match all.iter().find(|g| &g.key == key && s.node.as_ref().is_none_or(|n| n == &g.node)) {
+                    Some(g) => group_state(&g.containers),
+                    None => "missing",
+                }
+            });
+            ServiceView {
+                id: Some(s.id),
+                icon: s.icon.clone().filter(|i| !i.trim().is_empty()).unwrap_or_else(|| icon_candidates(None, &s.name)),
+                kind: s.kind,
+                name: s.name,
+                url: s.url,
+                node: s.node,
+                group: s.group,
+                description: s.description,
+                source: if s.container.is_some() { "app" } else { "othrys" },
+                hidden: s.hidden,
+                state,
+                container: s.container,
                 status: "unknown",
                 http_status: None,
                 latency_ms: None,
                 checked_at: 0,
-                check_url: None,
-            });
-        }
-    }
-    // Portas publicadas dos contentores a correr.
-    for (node, n) in nodes.iter() {
-        let Some(host) = app.cfg.node_hosts.get(node).and_then(|h| h.first()) else { continue };
-        for c in n.containers.iter().filter(|c| c.state == "running") {
-            let mut first = true;
-            for p in &c.ports {
-                let Some((public, private)) = p.split_once("->") else { continue };
-                let (Ok(public), Ok(private)) = (public.parse::<u16>(), private.parse::<u16>()) else { continue };
-                if NOT_HTTP.contains(&private) || NOT_HTTP.contains(&public) {
-                    continue;
-                }
-                let scheme = if [443, 8443, 9443].contains(&private) { "https" } else { "http" };
-                let url = format!("{scheme}://{host}:{public}");
-                if taken(&out, &url) {
-                    first = false;
-                    continue;
-                }
-                out.push(ServiceView {
-                    id: None,
-                    kind: "service".into(),
-                    name: if first { pretty_name(&c.name) } else { format!("{} · {public}", pretty_name(&c.name)) },
-                    url,
-                    node: Some(node.clone()),
-                    group: c.stack.clone(),
-                    icon: icon_candidates(Some(&c.image), &c.name),
-                    description: None,
-                    source: "ports",
-                    hidden: false,
-                    status: "unknown",
-                    http_status: None,
-                    latency_ms: None,
-                    checked_at: 0,
-                    check_url: None,
-                });
-                first = false;
+                check_url: s.check_url,
             }
-        }
-    }
+        })
+        .collect();
     drop(nodes);
     for v in out.iter_mut() {
         if v.node.is_none() {
@@ -285,6 +375,7 @@ pub fn import_glance_once(app: &App) {
             description: None,
             check_url: d.check_url,
             hidden: false,
+            container: None,
         };
         if app.db.insert_service(&s).is_ok() {
             if d.kind == "link" { links += 1 } else { services += 1 }
@@ -431,6 +522,9 @@ async fn check(client: &reqwest::Client, mut v: ServiceView) -> ServiceView {
     }
     if v.kind == "link" {
         v.status = "link";
+        return v;
+    }
+    if v.url.is_empty() || matches!(v.state, Some("stopped") | Some("missing")) {
         return v;
     }
     let target = v.check_url.clone().unwrap_or_else(|| v.url.clone());

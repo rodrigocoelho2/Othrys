@@ -190,9 +190,10 @@ fn diff(old: &[Container], new: &[Container]) -> Vec<(&'static str, String)> {
                 };
                 out.push((kind, format!("{} {verb}", c.name)));
             }
-            Some(o) if o.image != c.image => out.push(("info", format!("{} updated to {}", c.name, c.image))),
+            // Imagens locais (`sha256:…` depois de um rebuild) não dizem nada de útil.
+            Some(o) if o.image != c.image && !c.image.starts_with("sha256:") => out.push(("info", format!("{} updated to {}", c.name, c.image))),
             // O Watchtower recria o contentor com o mesmo nome e a mesma tag (:latest).
-            Some(o) if o.id != c.id => out.push(("info", format!("{} was recreated (new image?)", c.name))),
+            Some(o) if o.id != c.id || o.image != c.image => out.push(("info", format!("{} was recreated (new image?)", c.name))),
             _ => {}
         }
     }

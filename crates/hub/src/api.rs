@@ -61,7 +61,8 @@ fn clean(mut s: StoredService) -> Result<StoredService, ApiError> {
     if s.name.is_empty() || s.name.len() > 100 {
         return Err(err(StatusCode::BAD_REQUEST, "name is required (max 100 characters)"));
     }
-    if !(s.url.starts_with("http://") || s.url.starts_with("https://")) || url::Url::parse(&s.url).is_err() {
+    let no_url_ok = s.url.is_empty() && s.container.is_some();
+    if !no_url_ok && (!(s.url.starts_with("http://") || s.url.starts_with("https://")) || url::Url::parse(&s.url).is_err()) {
         return Err(err(StatusCode::BAD_REQUEST, "url must start with http:// or https://"));
     }
     if s.kind != "service" && s.kind != "link" {
@@ -121,6 +122,13 @@ async fn delete_service(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
         Ok(u) => u,
         Err(e) => return e.into_response(),
     };
+    // Um cartão que segue um app voltaria na próxima descoberta: apagar = esconder.
+    if let Some(s) = app.db.services().unwrap_or_default().into_iter().find(|s| s.id == id && s.container.is_some()) {
+        let _ = app.db.set_hidden(id, true);
+        app.log(s.node.as_deref(), "action", &format!("{} hid {}", user.username, s.name), Some(&user.username));
+        app.services_changed.notify_one();
+        return Json(json!({ "ok": true, "hidden": true })).into_response();
+    }
     match app.db.delete_service(id) {
         Ok(Some(s)) => {
             app.log(s.node.as_deref(), "action", &format!("{} removed {} {}", user.username, s.kind, s.name), Some(&user.username));

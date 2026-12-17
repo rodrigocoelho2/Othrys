@@ -51,6 +51,9 @@ pub struct StoredService {
     /// Esconde também um serviço descoberto com o mesmo URL.
     #[serde(default)]
     pub hidden: bool,
+    /// App (stack ou contentor) que este cartão segue, para o estado running/stopped.
+    #[serde(default)]
+    pub container: Option<String>,
 }
 
 fn default_kind() -> String {
@@ -87,6 +90,8 @@ impl Db {
              );
              CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
+        // v0.4: cada serviço pode seguir um app (grupo de contentores) para mostrar o estado.
+        let _ = conn.execute("ALTER TABLE services ADD COLUMN container TEXT", []);
         Ok(Self(Mutex::new(conn)))
     }
 
@@ -143,7 +148,7 @@ impl Db {
     pub fn services(&self) -> Result<Vec<StoredService>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, kind, name, url, node, grp, icon, description, check_url, hidden FROM services ORDER BY sort, id",
+            "SELECT id, kind, name, url, node, grp, icon, description, check_url, hidden, container FROM services ORDER BY sort, id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(StoredService {
@@ -157,6 +162,7 @@ impl Db {
                 description: r.get(7)?,
                 check_url: r.get(8)?,
                 hidden: r.get::<_, i64>(9)? != 0,
+                container: r.get(10)?,
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
@@ -165,9 +171,9 @@ impl Db {
     pub fn insert_service(&self, s: &StoredService) -> Result<i64> {
         let conn = self.conn();
         conn.execute(
-            "INSERT INTO services (kind, name, url, node, grp, icon, description, check_url, hidden, created)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-            params![s.kind, s.name, s.url, s.node, s.group, s.icon, s.description, s.check_url, s.hidden as i64, crate::state::now()],
+            "INSERT INTO services (kind, name, url, node, grp, icon, description, check_url, hidden, created, container)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            params![s.kind, s.name, s.url, s.node, s.group, s.icon, s.description, s.check_url, s.hidden as i64, crate::state::now(), s.container],
         )?;
         Ok(conn.last_insert_rowid())
     }
@@ -178,6 +184,21 @@ impl Db {
             params![id, s.kind, s.name, s.url, s.node, s.group, s.icon, s.description, s.check_url, s.hidden as i64],
         )?;
         Ok(n > 0)
+    }
+
+    pub fn set_hidden(&self, id: i64, hidden: bool) -> Result<()> {
+        self.conn().execute("UPDATE services SET hidden=?2 WHERE id=?1", params![id, hidden as i64])?;
+        Ok(())
+    }
+
+    pub fn set_container(&self, id: i64, container: &str) -> Result<()> {
+        self.conn().execute("UPDATE services SET container=?2 WHERE id=?1", params![id, container])?;
+        Ok(())
+    }
+
+    pub fn set_url(&self, id: i64, url: &str) -> Result<()> {
+        self.conn().execute("UPDATE services SET url=?2 WHERE id=?1", params![id, url])?;
+        Ok(())
     }
 
     pub fn delete_service(&self, id: i64) -> Result<Option<StoredService>> {

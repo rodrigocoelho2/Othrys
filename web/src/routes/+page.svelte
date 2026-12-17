@@ -27,21 +27,35 @@
 		}
 		return [...m.entries()].sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || a[0].localeCompare(b[0]));
 	};
-	// Stacks with a single service (kardia, ledger, milo…) share one "apps" panel instead of one panel each.
-	function mergeSingles(groups) {
-		const singles = groups.filter(([, l]) => l.length === 1);
-		if (singles.length < 3) return groups;
-		const rest = groups.filter(([, l]) => l.length > 1);
-		const apps = rest.find(([g]) => g === 'apps');
-		const merged = [...(apps?.[1] ?? []), ...singles.map(([, l]) => l[0])].sort((a, b) => a.name.localeCompare(b.name));
-		return [...rest.filter(([g]) => g !== 'apps'), ['apps', merged]].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
-	}
-	const serviceGroups = $derived(mergeSingles(groupsOf(svcAll.filter((s) => filter === 'all' || s.node === filter).filter(match))));
+	const ORDER = ['apps', 'media', 'automation', 'infrastructure', 'secrets & code', 'tools', 'games', 'system'];
+	const rank = (g) => (ORDER.includes(g) ? ORDER.indexOf(g) : g === 'other' ? 999 : 100);
+	const STATE_RANK = { running: 0, restarting: 1, unknown: 2, stopped: 3, missing: 4 };
+	const serviceGroups = $derived(
+		groupsOf(svcAll.filter((s) => filter === 'all' || s.node === filter).filter(match))
+			.map(([g, list]) => [g, list.sort((a, b) => (STATE_RANK[a.state] ?? 0) - (STATE_RANK[b.state] ?? 0) || a.name.localeCompare(b.name))])
+			.sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))
+	);
 	const linkGroups = $derived(groupsOf(app.services.filter((s) => s.kind === 'link' && !s.hidden).filter(match)));
-	const allGroups = $derived([...new Set(app.services.map((s) => s.group).filter(Boolean))].sort());
+	const allGroups = $derived([...new Set([...ORDER, ...app.services.map((s) => s.group).filter(Boolean)])]);
 	const nodeNames = $derived(app.nodes.map((n) => n.name));
 
-	const fields = (s) => ({ kind: s.kind, name: s.name, url: s.url, node: s.node ?? '', group: s.group ?? '', icon: s.icon?.startsWith('auto:') ? '' : s.icon, description: s.description ?? '', check_url: s.check_url ?? '' });
+	const fields = (s) => ({ kind: s.kind, name: s.name, url: s.url, node: s.node ?? '', group: s.group ?? '', icon: s.icon?.startsWith('auto:') ? '' : s.icon, description: s.description ?? '', check_url: s.check_url ?? '', container: s.container ?? null });
+
+	/** Status line of a card: the container state first, then whether the page answers. */
+	function statusOf(s) {
+		if (s.state === 'stopped') return { text: 'stopped', cls: 'off' };
+		if (s.state === 'missing') return { text: 'not deployed', cls: 'off' };
+		if (s.state === 'restarting') return { text: 'restarting', cls: 'warn' };
+		if (s.state === 'unknown') return { text: 'node offline', cls: 'off' };
+		if (s.state === 'running') {
+			if (s.status === 'down') return { text: 'not responding', cls: 'bad' };
+			return { text: 'running', cls: 'ok' };
+		}
+		if (s.status === 'up') return { text: 'online', cls: 'ok' };
+		if (s.status === 'down') return { text: 'offline', cls: 'bad' };
+		return { text: 'checking…', cls: 'off' };
+	}
+	const dimmed = (s) => s.state === 'stopped' || s.state === 'missing' || s.state === 'unknown';
 
 	function openAdd(kind) {
 		form = { value: { kind } };
@@ -64,9 +78,8 @@
 
 	// A discovered service (no id) is saved as an Othrys entry with the same URL, which then wins.
 	const save = (v) => run(form.id ? svcApi.update(form.id, v) : svcApi.create(v), `Saved ${v.name}`);
-	const hide = (s) =>
-		run(s.id ? svcApi.update(s.id, { ...fields(s), hidden: true }) : svcApi.create({ ...fields(s), icon: null, hidden: true }), `Hid ${s.name}`);
-	const unhide = (s) => run(svcApi.update(s.id, { ...fields(s), hidden: false }), `${s.name} is back`);
+	const hide = (s) => run(svcApi.update(s.id, { ...fields(s), icon: s.icon, hidden: true }), `Hid ${s.name}`);
+	const unhide = (s) => run(svcApi.update(s.id, { ...fields(s), icon: s.icon, hidden: false }), `${s.name} is back`);
 	function remove(s) {
 		if (confirmDel !== s.id) {
 			confirmDel = s.id;
@@ -185,7 +198,7 @@
 			<div class="editbar">
 				<button type="button" class="btn sm" onclick={() => openAdd('service')}>Add service</button>
 				<button type="button" class="btn sm" onclick={() => openAdd('link')}>Add link</button>
-				<span class="dim" style="font-size: 12px">Running containers with published ports show up on their own. Edit one to rename it or change its icon, or hide it.</span>
+				<span class="dim" style="font-size: 12px">Every app (container or stack) shows up on its own. Edit a card to rename it, change its icon, description or section, or hide it.</span>
 			</div>
 		{/if}
 		{#if form}
@@ -195,44 +208,42 @@
 		{/if}
 
 		{#if serviceGroups.length === 0}
-			<p class="dim" style="margin: 0">{q ? 'Nothing matches the search.' : 'No services yet. Running containers with published ports appear here, or add one with Edit → Add service.'}</p>
+			<p class="dim" style="margin: 0">{q ? 'Nothing matches the search.' : 'No apps yet. Containers show up here on their own, or add one with Edit → Add service.'}</p>
 		{/if}
-		<div class="groups">
-			{#each serviceGroups as [group, list] (group)}
-				{@const upCount = list.filter((s) => s.status === 'up').length}
-				<section class="gpanel">
-					<header class="ghead">
-						<span class="gname">{group}</span>
-						<span class="gcount" class:warn={upCount < list.length}>{upCount}/{list.length}</span>
-					</header>
-					<ul class="svc-list">
-						{#each list as s (s.url)}
-							<li class="svc" class:down={s.status === 'down'} style="--node: {s.node ? nodeColor(s.node) : 'var(--dim)'}">
-								<a class="svc-link" href={s.url} target="_blank" rel="noopener noreferrer" title={s.description ?? s.url}>
-									<span class="svc-icon"><Icon ref={s.icon} name={s.name} size={26} /></span>
-									<span class="svc-text">
-										<span class="svc-name">{s.name}</span>
-										<span class="svc-addr mono">{hostPort(s.url)}</span>
-									</span>
-									{#if !editing}
-										<span class="svc-state" class:up={s.status === 'up'} class:bad={s.status === 'down'}>
-											{#if s.status === 'up'}{s.latency_ms ?? '–'} ms{:else if s.status === 'down'}down{:else}…{/if}
-										</span>
-									{/if}
-								</a>
-								{#if editing}
-									<div class="svc-edit">
-										<button type="button" class="ib" title="Edit" aria-label={`Edit ${s.name}`} onclick={() => openEdit(s)}>✎</button>
-										<button type="button" class="ib" title="Hide" aria-label={`Hide ${s.name}`} onclick={() => hide(s)}>⊘</button>
-										{#if s.id}<button type="button" class="ib" class:danger={confirmDel === s.id} title={confirmDel === s.id ? 'Click again to delete' : 'Delete'} aria-label={`Delete ${s.name}`} onclick={() => remove(s)}>×</button>{/if}
-									</div>
-								{/if}
-							</li>
-						{/each}
-					</ul>
-				</section>
-			{/each}
-		</div>
+		{#each serviceGroups as [group, list] (group)}
+			<section class="board">
+				<h3 class="board-title">{group}</h3>
+				<div class="board-grid">
+					{#each list as s (s.id ?? s.url)}
+						{@const st = statusOf(s)}
+						<div class="app" class:dim={dimmed(s)} class:editing style="--node: {s.node ? nodeColor(s.node) : 'var(--dim)'}">
+							<svelte:element
+								this={s.url && !editing ? 'a' : 'div'}
+								class="app-link"
+								href={s.url && !editing ? s.url : undefined}
+								target={s.url && !editing ? '_blank' : undefined}
+								rel={s.url && !editing ? 'noopener noreferrer' : undefined}
+								title={s.url ? `${s.url}${s.latency_ms != null ? ` · ${s.latency_ms} ms` : ''}` : s.node ?? ''}
+							>
+								<span class="app-icon"><Icon ref={s.icon} name={s.name} size={40} /></span>
+								<span class="app-text">
+									<span class="app-name">{s.name}</span>
+									{#if s.description}<span class="app-desc">{s.description}</span>{/if}
+									<span class="app-state {st.cls}"><span class="sdot"></span>{st.text}</span>
+								</span>
+							</svelte:element>
+							{#if editing}
+								<div class="app-edit">
+									<button type="button" class="ib" title="Edit" aria-label={`Edit ${s.name}`} onclick={() => openEdit(s)}>✎</button>
+									<button type="button" class="ib" title="Hide" aria-label={`Hide ${s.name}`} onclick={() => hide(s)}>⊘</button>
+									{#if !s.container}<button type="button" class="ib" class:danger={confirmDel === s.id} title={confirmDel === s.id ? 'Click again to delete' : 'Delete'} aria-label={`Delete ${s.name}`} onclick={() => remove(s)}>×</button>{/if}
+								</div>
+							{/if}
+						</div>
+					{/each}
+				</div>
+			</section>
+		{/each}
 
 		{#if editing && hidden.length}
 			<div class="group">
@@ -307,36 +318,37 @@
 	.mrow span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-top: 12px; border-top: 1px solid var(--line-soft); }
 	.row { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
-	.services { flex: 2 1 520px; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+	.services { flex: 2 1 520px; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 14px; background: rgba(20, 25, 34, 0.6); }
 	.shead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 	.chips { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; }
 	.ib { width: 24px; height: 24px; border-radius: 6px; border: 1px solid #2c3544; background: var(--panel); color: #c9d1dc; cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; }
 	.ib:hover { background: #222a36; color: #fff; }
 	.ib.danger { border-color: #7a3030; color: #ffb3b3; }
 	.group { display: flex; flex-direction: column; gap: 8px; }
-	/* Masonry: panels of different heights pack into columns without gaps. */
-	.groups { columns: 280px; column-gap: 12px; }
-	.gpanel { break-inside: avoid; margin-bottom: 12px; background: rgba(26, 32, 43, 0.55); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-	.ghead { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px 8px; }
-	.gname { font: 600 11px var(--display); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
-	.gcount { font: 11px var(--mono); color: #7fe3b0; background: #11241b; padding: 1px 7px; border-radius: 9px; }
-	.gcount.warn { color: #ffb3b3; background: #2a1a1a; }
-	.svc-list { list-style: none; margin: 0; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 2px; }
-	.svc { position: relative; border-radius: 9px; }
-	.svc-link { display: flex; align-items: center; gap: 12px; padding: 8px 8px; border-radius: 9px; color: var(--text); text-decoration: none; transition: background 0.15s ease; }
-	.svc-link:hover { background: #1f2734; color: #fff; }
-	.svc-link:hover .svc-icon { border-color: var(--node); box-shadow: 0 0 0 3px color-mix(in srgb, var(--node) 18%, transparent); }
-	.svc-icon { width: 38px; height: 38px; flex: 0 0 38px; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: #0f141b; border: 1px solid var(--line); transition: border-color 0.15s ease, box-shadow 0.15s ease; }
-	.svc-text { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
-	.svc-name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.svc-addr { font-size: 11px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.svc-link:hover .svc-addr { color: var(--node); }
-	.svc-state { flex: 0 0 auto; font: 11px var(--mono); padding: 2px 8px; border-radius: 9px; color: var(--muted); background: #1a202b; }
-	.svc-state.up { color: #7fe3b0; background: #11241b; }
-	.svc-state.bad { color: #ffb3b3; background: #2a1a1a; }
-	.svc.down .svc-icon { opacity: 0.55; }
-	.svc-edit { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); display: flex; gap: 4px; }
-	@media (prefers-reduced-motion: reduce) { .svc-link, .svc-icon { transition: none; } }
+	.board { display: flex; flex-direction: column; gap: 10px; }
+	.board-title { margin: 6px 0 0 2px; font: 600 13px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: #aab4c3; }
+	.board-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; padding: 14px; border: 1px solid #1f2530; border-radius: 10px; background: rgba(12, 15, 20, 0.55); }
+	.app { position: relative; border-radius: 9px; background: #171b22; transition: background 0.15s ease, opacity 0.15s ease; }
+	.app:hover { background: #1d222b; }
+	.app.dim { opacity: 0.42; }
+	.app.dim:hover { opacity: 0.75; }
+	.app.dim .app-icon { filter: grayscale(0.7); }
+	.app-link { display: flex; align-items: center; gap: 14px; padding: 13px 14px; color: var(--text); text-decoration: none; border-radius: 9px; height: 100%; box-sizing: border-box; }
+	a.app-link:hover .app-name { color: #fff; }
+	a.app-link:focus-visible { outline: 2px solid var(--node); outline-offset: 2px; }
+	.app-icon { width: 44px; height: 44px; flex: 0 0 44px; display: flex; align-items: center; justify-content: center; }
+	.app-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+	.app-name { font: 700 14px var(--mono); letter-spacing: -0.01em; color: #eef2f7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.app-desc { font: 12px var(--mono); color: #7d8898; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.app-state { display: inline-flex; align-items: center; gap: 6px; margin-top: 3px; font: 11.5px var(--mono); }
+	.app-state .sdot { width: 7px; height: 7px; border-radius: 4px; background: currentColor; }
+	.app-state.ok { color: #3dd68c; }
+	.app-state.warn { color: #f2c94c; }
+	.app-state.bad { color: #ff6b6b; }
+	.app-state.off { color: #8a94a3; }
+	.app-edit { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; }
+	.app.editing .app-link { padding-right: 66px; }
+	@media (prefers-reduced-motion: reduce) { .app { transition: none; } }
 	.editbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 	.notice { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 9px; background: #11241b; color: #7fe3b0; font-size: 13px; }
 	.notice.bad { background: #2a1a1a; color: #ffb3b3; }

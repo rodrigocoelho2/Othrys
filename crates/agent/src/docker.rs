@@ -13,14 +13,17 @@ use othrys_protocol::{Container, ContainerAction};
 
 /// Última leitura de CPU de cada contentor: (uso total do contentor, uso total do sistema), em ns.
 type CpuSamples = Arc<Mutex<HashMap<String, (u64, u64)>>>;
+/// Portas configuradas de contentores parados (não mudam enquanto o id for o mesmo).
+type Bindings = Arc<Mutex<HashMap<String, Vec<String>>>>;
 
 #[derive(Clone)]
-pub struct Docker(bollard::Docker, CpuSamples);
+pub struct Docker(bollard::Docker, CpuSamples, Bindings);
 
 impl Docker {
     pub fn connect() -> Result<Self> {
         Ok(Self(
             bollard::Docker::connect_with_local_defaults().context("connect to Docker (is docker.sock mounted?)")?,
+            Arc::default(),
             Arc::default(),
         ))
     }
@@ -70,6 +73,43 @@ impl Docker {
             })
             .collect();
 
+        // Contentores parados não mostram portas na lista: lê as configuradas (uma vez por id).
+        let missing: Vec<String> = {
+            let cache = self.2.lock().unwrap_or_else(|e| e.into_inner());
+            out.iter().filter(|c| c.state != "running" && c.ports.is_empty() && !cache.contains_key(&c.id)).map(|c| c.id.clone()).collect()
+        };
+        for id in missing {
+            let ports = match self.0.inspect_container(&id, None::<bollard::query_parameters::InspectContainerOptions>).await {
+                Ok(info) => {
+                    let mut p: Vec<String> = info
+                        .host_config
+                        .and_then(|h| h.port_bindings)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .flat_map(|(private, binds)| {
+                            let private = private.split('/').next().unwrap_or("").to_string();
+                            binds.unwrap_or_default().into_iter().filter_map(move |b| {
+                                b.host_port.filter(|h| !h.is_empty()).map(|h| format!("{h}->{private}"))
+                            })
+                        })
+                        .collect();
+                    p.sort();
+                    p.dedup();
+                    p
+                }
+                Err(_) => Vec::new(),
+            };
+            self.2.lock().unwrap_or_else(|e| e.into_inner()).insert(id, ports);
+        }
+        {
+            let cache = self.2.lock().unwrap_or_else(|e| e.into_inner());
+            for c in out.iter_mut().filter(|c| c.state != "running" && c.ports.is_empty()) {
+                if let Some(p) = cache.get(&c.id) {
+                    c.ports = p.clone();
+                }
+            }
+        }
+
         // CPU e RAM só para os que estão a correr, todos em paralelo.
         let stats = join_all(out.iter().map(|c| {
             let running = c.state == "running";
@@ -87,6 +127,7 @@ impl Docker {
         {
             let mut samples = self.1.lock().unwrap_or_else(|e| e.into_inner());
             samples.retain(|id, _| out.iter().any(|c| &c.id == id));
+            self.2.lock().unwrap_or_else(|e| e.into_inner()).retain(|id, _| out.iter().any(|c| &c.id == id));
         }
         out.sort_by(|a, b| a.stack.cmp(&b.stack).then(a.name.cmp(&b.name)));
         Ok(out)

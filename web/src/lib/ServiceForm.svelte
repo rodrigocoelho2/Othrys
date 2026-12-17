@@ -14,7 +14,7 @@
 	onsubmit={(e) => {
 		e.preventDefault();
 		// Empty icon on a discovered service keeps the guess it had (from the container image).
-		onsave({ ...f, autoIcon: undefined, icon: f.icon?.trim() || value?.autoIcon || null, node: f.node || null, group: f.group?.trim() || null });
+		onsave({ ...f, autoIcon: undefined, icon: f.icon?.trim() || value?.autoIcon || null, node: f.node || null, group: f.group?.trim() || null, description: f.description?.trim() || null });
 	}}
 >
 	<div class="row">
@@ -22,12 +22,13 @@
 			<label class:on={f.kind === 'service'}><input type="radio" bind:group={f.kind} value="service" />Service</label>
 			<label class:on={f.kind === 'link'}><input type="radio" bind:group={f.kind} value="link" />Link</label>
 		</div>
-		<span class="dim" style="font-size: 12px">{f.kind === 'service' ? 'Checked every 30 s' : 'Just a shortcut, never checked'}</span>
+		<span class="dim" style="font-size: 12px">{f.container ? `Follows the ${f.container} containers` : f.kind === 'service' ? 'Checked every 30 s' : 'Just a shortcut, never checked'}</span>
 	</div>
 	<div class="grid">
 		<label>Name<input required maxlength="100" bind:value={f.name} placeholder="Jellyfin" /></label>
-		<label>URL<input required class="mono" bind:value={f.url} placeholder="http://192.168.1.179:8096" /></label>
-		<label>Group<input list="othrys-groups" bind:value={f.group} placeholder="media" /></label>
+		<label>URL<input required={!f.container} class="mono" bind:value={f.url} placeholder={f.container ? 'none (no web page)' : 'http://192.168.1.179:8096'} /></label>
+		<label>Description<input maxlength="80" bind:value={f.description} placeholder="Movies & shows" /></label>
+		<label>Section<input list="othrys-groups" bind:value={f.group} placeholder="media" /></label>
 		<label>Node
 			<select bind:value={f.node}>
 				<option value="">auto (from URL)</option>
