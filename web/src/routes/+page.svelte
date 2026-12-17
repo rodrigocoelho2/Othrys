@@ -27,7 +27,16 @@
 		}
 		return [...m.entries()].sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || a[0].localeCompare(b[0]));
 	};
-	const serviceGroups = $derived(groupsOf(svcAll.filter((s) => filter === 'all' || s.node === filter).filter(match)));
+	// Stacks with a single service (kardia, ledger, milo…) share one "apps" panel instead of one panel each.
+	function mergeSingles(groups) {
+		const singles = groups.filter(([, l]) => l.length === 1);
+		if (singles.length < 3) return groups;
+		const rest = groups.filter(([, l]) => l.length > 1);
+		const apps = rest.find(([g]) => g === 'apps');
+		const merged = [...(apps?.[1] ?? []), ...singles.map(([, l]) => l[0])].sort((a, b) => a.name.localeCompare(b.name));
+		return [...rest.filter(([g]) => g !== 'apps'), ['apps', merged]].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+	}
+	const serviceGroups = $derived(mergeSingles(groupsOf(svcAll.filter((s) => filter === 'all' || s.node === filter).filter(match))));
 	const linkGroups = $derived(groupsOf(app.services.filter((s) => s.kind === 'link' && !s.hidden).filter(match)));
 	const allGroups = $derived([...new Set(app.services.map((s) => s.group).filter(Boolean))].sort());
 	const nodeNames = $derived(app.nodes.map((n) => n.name));
@@ -188,31 +197,42 @@
 		{#if serviceGroups.length === 0}
 			<p class="dim" style="margin: 0">{q ? 'Nothing matches the search.' : 'No services yet. Running containers with published ports appear here, or add one with Edit → Add service.'}</p>
 		{/if}
-		{#each serviceGroups as [group, list] (group)}
-			<div class="group">
-				<div class="label">{group}</div>
-				<div class="tiles">
-					{#each list as s (s.url)}
-						<div class="tile-wrap" class:editing>
-							<a class="tile" href={s.url} target="_blank" rel="noopener noreferrer" title={s.description ?? (s.status === 'up' ? `up · ${s.http_status} · ${s.latency_ms} ms` : s.status === 'down' ? 'not responding' : '')}>
-								<Icon ref={s.icon} name={s.name} size={30} />
-								<div class="tinfo">
-									<div class="tname"><span class="dot" style="background: {dotColor(s)}"></span>{s.name}</div>
-									<span class="mono taddr" style="color: {s.node ? nodeColor(s.node) : 'var(--dim)'}">{hostPort(s.url)}</span>
-								</div>
-							</a>
-							{#if editing}
-								<div class="tedit">
-									<button type="button" class="ib" title="Edit" aria-label={`Edit ${s.name}`} onclick={() => openEdit(s)}>✎</button>
-									<button type="button" class="ib" title="Hide" aria-label={`Hide ${s.name}`} onclick={() => hide(s)}>⊘</button>
-									{#if s.id}<button type="button" class="ib" class:danger={confirmDel === s.id} title={confirmDel === s.id ? 'Click again to delete' : 'Delete'} aria-label={`Delete ${s.name}`} onclick={() => remove(s)}>×</button>{/if}
-								</div>
-							{/if}
-						</div>
-					{/each}
-				</div>
-			</div>
-		{/each}
+		<div class="groups">
+			{#each serviceGroups as [group, list] (group)}
+				{@const upCount = list.filter((s) => s.status === 'up').length}
+				<section class="gpanel">
+					<header class="ghead">
+						<span class="gname">{group}</span>
+						<span class="gcount" class:warn={upCount < list.length}>{upCount}/{list.length}</span>
+					</header>
+					<ul class="svc-list">
+						{#each list as s (s.url)}
+							<li class="svc" class:down={s.status === 'down'} style="--node: {s.node ? nodeColor(s.node) : 'var(--dim)'}">
+								<a class="svc-link" href={s.url} target="_blank" rel="noopener noreferrer" title={s.description ?? s.url}>
+									<span class="svc-icon"><Icon ref={s.icon} name={s.name} size={26} /></span>
+									<span class="svc-text">
+										<span class="svc-name">{s.name}</span>
+										<span class="svc-addr mono">{hostPort(s.url)}</span>
+									</span>
+									{#if !editing}
+										<span class="svc-state" class:up={s.status === 'up'} class:bad={s.status === 'down'}>
+											{#if s.status === 'up'}{s.latency_ms ?? '–'} ms{:else if s.status === 'down'}down{:else}…{/if}
+										</span>
+									{/if}
+								</a>
+								{#if editing}
+									<div class="svc-edit">
+										<button type="button" class="ib" title="Edit" aria-label={`Edit ${s.name}`} onclick={() => openEdit(s)}>✎</button>
+										<button type="button" class="ib" title="Hide" aria-label={`Hide ${s.name}`} onclick={() => hide(s)}>⊘</button>
+										{#if s.id}<button type="button" class="ib" class:danger={confirmDel === s.id} title={confirmDel === s.id ? 'Click again to delete' : 'Delete'} aria-label={`Delete ${s.name}`} onclick={() => remove(s)}>×</button>{/if}
+									</div>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				</section>
+			{/each}
+		</div>
 
 		{#if editing && hidden.length}
 			<div class="group">
@@ -290,25 +310,39 @@
 	.services { flex: 2 1 520px; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
 	.shead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 	.chips { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; }
-	.group { display: flex; flex-direction: column; gap: 8px; }
-	.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
-	.tile-wrap { position: relative; min-width: 0; }
-	.tile { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line); text-decoration: none; color: var(--text); min-width: 0; height: 100%; }
-	.tinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-	.tname { display: flex; align-items: center; gap: 6px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.tedit { position: absolute; top: 50%; transform: translateY(-50%); right: 8px; display: flex; gap: 4px; }
-	.tile-wrap.editing .tile { padding-right: 96px; }
 	.ib { width: 24px; height: 24px; border-radius: 6px; border: 1px solid #2c3544; background: var(--panel); color: #c9d1dc; cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; }
 	.ib:hover { background: #222a36; color: #fff; }
 	.ib.danger { border-color: #7a3030; color: #ffb3b3; }
+	.group { display: flex; flex-direction: column; gap: 8px; }
+	/* Masonry: panels of different heights pack into columns without gaps. */
+	.groups { columns: 280px; column-gap: 12px; }
+	.gpanel { break-inside: avoid; margin-bottom: 12px; background: rgba(26, 32, 43, 0.55); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+	.ghead { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px 8px; }
+	.gname { font: 600 11px var(--display); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+	.gcount { font: 11px var(--mono); color: #7fe3b0; background: #11241b; padding: 1px 7px; border-radius: 9px; }
+	.gcount.warn { color: #ffb3b3; background: #2a1a1a; }
+	.svc-list { list-style: none; margin: 0; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 2px; }
+	.svc { position: relative; border-radius: 9px; }
+	.svc-link { display: flex; align-items: center; gap: 12px; padding: 8px 8px; border-radius: 9px; color: var(--text); text-decoration: none; transition: background 0.15s ease; }
+	.svc-link:hover { background: #1f2734; color: #fff; }
+	.svc-link:hover .svc-icon { border-color: var(--node); box-shadow: 0 0 0 3px color-mix(in srgb, var(--node) 18%, transparent); }
+	.svc-icon { width: 38px; height: 38px; flex: 0 0 38px; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: #0f141b; border: 1px solid var(--line); transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+	.svc-text { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
+	.svc-name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.svc-addr { font-size: 11px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.svc-link:hover .svc-addr { color: var(--node); }
+	.svc-state { flex: 0 0 auto; font: 11px var(--mono); padding: 2px 8px; border-radius: 9px; color: var(--muted); background: #1a202b; }
+	.svc-state.up { color: #7fe3b0; background: #11241b; }
+	.svc-state.bad { color: #ffb3b3; background: #2a1a1a; }
+	.svc.down .svc-icon { opacity: 0.55; }
+	.svc-edit { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); display: flex; gap: 4px; }
+	@media (prefers-reduced-motion: reduce) { .svc-link, .svc-icon { transition: none; } }
 	.editbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 	.notice { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 9px; background: #11241b; color: #7fe3b0; font-size: 13px; }
 	.notice.bad { background: #2a1a1a; color: #ffb3b3; }
 	.hidden-list { display: flex; flex-wrap: wrap; gap: 6px; }
 	.hid { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 4px 2px 10px; border-radius: 8px; background: var(--panel2); border: 1px dashed var(--line); }
 	.btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }
-	.tile:hover { border-color: #3a4558; color: #fff; }
-	.taddr { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.side-col { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 	.lgroup { display: flex; flex-direction: column; gap: 6px; }
 	.links { display: flex; flex-wrap: wrap; gap: 6px; }

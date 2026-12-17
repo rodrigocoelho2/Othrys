@@ -72,6 +72,41 @@ fn slug(s: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
+/// Nome legível para um contentor descoberto: `nginx-proxy-manager` → "Nginx Proxy Manager",
+/// `kardia-website` → "Kardia".
+pub fn pretty_name(raw: &str) -> String {
+    let mut base = raw.trim().to_lowercase();
+    for suffix in ["-website", "-frontend", "-web", "-ui", "-app", "-server"] {
+        if let Some(b) = base.strip_suffix(suffix) {
+            if !b.is_empty() {
+                base = b.to_string();
+                break;
+            }
+        }
+    }
+    let special = match base.as_str() {
+        "qbittorrent" => Some("qBittorrent"),
+        "nginx-proxy-manager" => Some("Nginx Proxy Manager"),
+        "romm" => Some("RomM"),
+        "go2rtc" => Some("go2rtc"),
+        _ => None,
+    };
+    if let Some(s) = special {
+        return s.to_string();
+    }
+    base.split(['-', '_', ' '])
+        .filter(|w| !w.is_empty())
+        .map(|w| match w {
+            "api" | "db" | "sql" | "ui" | "ai" | "vpn" | "dns" | "nas" => w.to_uppercase(),
+            _ => {
+                let mut c = w.chars();
+                c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Nomes de ícone prováveis a partir da imagem e do nome do contentor (ou do serviço).
 pub fn icon_candidates(image: Option<&str>, name: &str) -> String {
     let mut c: Vec<String> = Vec::new();
@@ -155,7 +190,7 @@ pub async fn collect(app: &App) -> Vec<ServiceView> {
             if g.get("hide").is_some_and(|h| h == "true") || taken(&out, &url) {
                 continue;
             }
-            let name = g.get("name").cloned().unwrap_or_else(|| c.name.clone());
+            let name = g.get("name").cloned().unwrap_or_else(|| pretty_name(&c.name));
             out.push(ServiceView {
                 id: None,
                 kind: "service".into(),
@@ -195,7 +230,7 @@ pub async fn collect(app: &App) -> Vec<ServiceView> {
                 out.push(ServiceView {
                     id: None,
                     kind: "service".into(),
-                    name: if first { c.name.clone() } else { format!("{} :{public}", c.name) },
+                    name: if first { pretty_name(&c.name) } else { format!("{} · {public}", pretty_name(&c.name)) },
                     url,
                     node: Some(node.clone()),
                     group: c.stack.clone(),
@@ -415,6 +450,15 @@ async fn check(client: &reqwest::Client, mut v: ServiceView) -> ServiceView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pretty_names() {
+        assert_eq!(pretty_name("nginx-proxy-manager"), "Nginx Proxy Manager");
+        assert_eq!(pretty_name("kardia-website"), "Kardia");
+        assert_eq!(pretty_name("shared-sql"), "Shared SQL");
+        assert_eq!(pretty_name("othrys-hub"), "Othrys Hub");
+        assert_eq!(pretty_name("jellyfin"), "Jellyfin");
+    }
 
     #[test]
     fn icon_names_from_images() {
