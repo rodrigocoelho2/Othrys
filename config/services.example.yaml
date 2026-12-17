@@ -1,0 +1,14 @@
+# Serviços extra que não estão no Glance (ou para corrigir algum que esteja).
+# Copia para config/services.yaml. O que estiver aqui ganha ao Glance quando o URL é igual.
+#
+# Campos: name, url, node (opcional: atlas/prometheus), group, icon, check_url (opcional:
+# URL só para a verificação, se a que abre não responder a um GET simples).
+services:
+  - name: Jellyfin
+    url: http://192.168.1.179:8096
+    node: prometheus
+    group: Media
+  - name: Nginx Proxy Manager
+    url: http://192.168.1.179:8181
+    node: prometheus
+    group: Edge

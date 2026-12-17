@@ -1,0 +1,60 @@
+# Othrys no Prometheus: hub + agente no mesmo nó.
+# Quando o Atlas estiver pronto, o hub muda-se para lá e aqui fica só o agente
+# (ver deploy/atlas e deploy/prometheus-agent).
+name: othrys
+
+services:
+  othrys-hub:
+    build:
+      context: .
+      target: hub
+    image: othrys-hub:local
+    container_name: othrys-hub
+    restart: unless-stopped
+    ports:
+      - "7780:7780"
+    environment:
+      OTHRYS_AGENT_TOKENS: ${OTHRYS_AGENT_TOKENS}
+      OTHRYS_NODE_HOSTS: ${OTHRYS_NODE_HOSTS:-}
+      OTHRYS_GLANCE_CONFIG: /glance/${GLANCE_CONFIG_FILE:-glance.yml}
+      OTHRYS_SERVICES: /config/services.yaml
+      OTHRYS_PUBLIC_URL: ${OTHRYS_PUBLIC_URL:-http://192.168.1.179:7780}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
+      OTHRYS_DISCORD_ALLOWED_IDS: ${OTHRYS_DISCORD_ALLOWED_IDS:-}
+      OTHRYS_SESSION_SECRET: ${OTHRYS_SESSION_SECRET:-}
+      TZ: Europe/Lisbon
+    volumes:
+      - ./data:/data
+      - ./config:/config:ro
+      - ${GLANCE_CONFIG_DIR:-./config}:/glance:ro
+    networks:
+      - nas-net
+    mem_limit: 128m
+
+  othrys-agent:
+    build:
+      context: .
+      target: agent
+    image: othrys-agent:local
+    container_name: othrys-agent
+    restart: unless-stopped
+    # Rede do host: o tráfego medido é o do NAS e o hub está em 127.0.0.1:7780.
+    network_mode: host
+    environment:
+      OTHRYS_NODE: prometheus
+      OTHRYS_HUB_URL: ws://127.0.0.1:7780/agent/ws
+      OTHRYS_AGENT_TOKEN: ${PROMETHEUS_AGENT_TOKEN}
+      OTHRYS_DISKS: ${PROMETHEUS_DISKS:-/volume1}
+      TZ: Europe/Lisbon
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Só para medir a ocupação (statvfs). Monta cada disco que puseres em PROMETHEUS_DISKS.
+      - /volume1:/volume1:ro
+    depends_on:
+      - othrys-hub
+    mem_limit: 64m
+
+networks:
+  nas-net:
+    external: true

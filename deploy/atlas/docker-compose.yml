@@ -1,0 +1,44 @@
+# Para mais tarde: hub + agente no Atlas. Corre a partir da raiz do repositório:
+#   docker compose -f deploy/atlas/docker-compose.yml --env-file .env up -d --build
+name: othrys
+
+services:
+  othrys-hub:
+    build: { context: ../.., target: hub }
+    image: othrys-hub:local
+    container_name: othrys-hub
+    restart: unless-stopped
+    ports: ["7780:7780"]
+    environment:
+      OTHRYS_AGENT_TOKENS: ${OTHRYS_AGENT_TOKENS}
+      OTHRYS_NODE_HOSTS: ${OTHRYS_NODE_HOSTS:-}
+      OTHRYS_GLANCE_CONFIG: /glance/${GLANCE_CONFIG_FILE:-glance.yml}
+      OTHRYS_SERVICES: /config/services.yaml
+      OTHRYS_PUBLIC_URL: ${OTHRYS_PUBLIC_URL}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
+      OTHRYS_DISCORD_ALLOWED_IDS: ${OTHRYS_DISCORD_ALLOWED_IDS:-}
+      OTHRYS_SESSION_SECRET: ${OTHRYS_SESSION_SECRET:-}
+      TZ: Europe/Lisbon
+    volumes:
+      - ../../data:/data
+      - ../../config:/config:ro
+      - ${GLANCE_CONFIG_DIR:-../../config}:/glance:ro
+    mem_limit: 128m
+
+  othrys-agent:
+    build: { context: ../.., target: agent }
+    image: othrys-agent:local
+    container_name: othrys-agent
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      OTHRYS_NODE: atlas
+      OTHRYS_HUB_URL: ws://127.0.0.1:7780/agent/ws
+      OTHRYS_AGENT_TOKEN: ${ATLAS_AGENT_TOKEN}
+      OTHRYS_DISKS: /
+      TZ: Europe/Lisbon
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on: [othrys-hub]
+    mem_limit: 64m
