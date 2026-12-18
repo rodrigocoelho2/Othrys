@@ -21,6 +21,9 @@ services:
       OTHRYS_DISCORD_ALLOWED_IDS: ${OTHRYS_DISCORD_ALLOWED_IDS:-}
       OTHRYS_SESSION_SECRET: ${OTHRYS_SESSION_SECRET:-}
       TZ: Europe/Lisbon
+    # Para o hub verificar o Vaultwarden, que só responde pelo Tailscale Serve do NAS (HTTPS com o nome MagicDNS).
+    extra_hosts:
+      - "prometheus.tail661c42.ts.net:100.74.148.14"
     volumes:
       - ../../data:/data
       - ${GLANCE_CONFIG_DIR:-../../data/no-glance}:/glance:ro
