@@ -111,6 +111,8 @@ pub fn pretty_name(raw: &str) -> String {
         .join(" ")
 }
 
+const GENERIC_IMAGES: &[&str] = &["alpine", "busybox", "debian", "ubuntu", "python", "node", "docker", "bash"];
+
 /// Nomes de ícone prováveis a partir da imagem e do nome do contentor (ou do serviço).
 pub fn icon_candidates(image: Option<&str>, name: &str) -> String {
     let mut c: Vec<String> = Vec::new();
@@ -138,7 +140,10 @@ pub fn icon_candidates(image: Option<&str>, name: &str) -> String {
             "qbittorrent-nox" => Some("qbittorrent"),
             _ => None,
         };
-        c.push(base.clone());
+        // Imagens base genéricas (alpine, debian, ...) não dizem nada sobre o app: usa só o nome.
+        if !GENERIC_IMAGES.contains(&base.as_str()) {
+            c.push(base.clone());
+        }
         if let Some(a) = alias {
             c.push(a.to_string());
         }
@@ -561,6 +566,7 @@ mod tests {
         assert_eq!(icon_candidates(Some("portainer/portainer-ce:latest"), "portainer"), "auto:portainer");
         assert_eq!(icon_candidates(Some("kardia-website:latest"), "kardia-website"), "auto:kardia-website,kardia");
         assert_eq!(icon_candidates(Some("mcr.microsoft.com/mssql/server:2022-latest"), "shared-sql"), "auto:mssql,microsoft-sql-server,shared-sql,shared");
+        assert_eq!(icon_candidates(Some("alpine:3.20"), "gitea-mirror"), "auto:gitea-mirror,gitea");
     }
 
     #[test]

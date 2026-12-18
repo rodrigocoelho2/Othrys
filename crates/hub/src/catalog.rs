@@ -13,11 +13,9 @@ const fn k(name: &'static str, desc: &'static str, category: &'static str) -> Kn
     Known { name, desc: Some(desc), category, port: None }
 }
 
-/// Contentores auxiliares que não merecem um cartão.
-pub const NOISE: &[&str] = &[
-    "docker-proxy", "docker-socket-proxy", "socket-proxy", "guacd", "loki", "mimir", "tempo", "node-exporter",
-    "cadvisor", "promtail", "otel-collector", "alloy",
-];
+/// Contentores auxiliares que não merecem um cartão (só os proxies do docker.sock).
+/// Tudo o resto aparece; para esconder um contentor usa a label `othrys.hide: "true"`.
+pub const NOISE: &[&str] = &["docker-proxy", "docker-socket-proxy", "socket-proxy"];
 
 /// Contentores que correm uma vez e saem (não contam para o estado do app).
 pub fn one_shot(name: &str) -> bool {
@@ -62,6 +60,9 @@ pub fn lookup(key: &str) -> Option<Known> {
         "portainer" | "portainer-ce" => Known { name: "Portainer", desc: Some("Containers"), category: "infrastructure", port: Some(9000) },
         "shared-sql" | "mssql" | "sql-server" => Known { name: "SQL Server", desc: None, category: "infrastructure", port: None },
         "watchtower" => k("Watchtower", "Auto updates", "infrastructure"),
+        "portainer_agent" | "portainer-agent" => k("Portainer agent", "Agent for Portainer", "infrastructure"),
+        "othrys-agent" => k("Othrys agent", "Node agent", "infrastructure"),
+        "docker-state" => k("docker-state", "Container states for Glance", "infrastructure"),
         "pihole" | "pi-hole" => k("Pi-hole", "DNS filter", "infrastructure"),
         // Secrets & code
         "vaultwarden" => k("Vaultwarden", "Passwords", "secrets & code"),
@@ -69,8 +70,18 @@ pub fn lookup(key: &str) -> Option<Known> {
         "gitea-mirror" => k("Gitea mirror", "Mirrors at 05:00", "secrets & code"),
         // Tools
         "termix" => k("Termix", "Web terminal", "tools"),
+        "guacd" => k("guacd", "Remote desktop for Termix", "tools"),
         "glance" => k("Glance", "Dashboard", "tools"),
-        "grafana" => k("Grafana", "Monitoring", "tools"),
+        // Monitoring (LGTM)
+        "grafana" => k("Grafana", "Dashboards", "monitoring"),
+        "loki" => k("Loki", "Logs", "monitoring"),
+        "mimir" => k("Mimir", "Metrics", "monitoring"),
+        "tempo" => k("Tempo", "Traces", "monitoring"),
+        "alloy" => k("Alloy", "Collector (logs + metrics)", "monitoring"),
+        "node-exporter" => k("Node exporter", "Host metrics", "monitoring"),
+        "cadvisor" => k("cAdvisor", "Container metrics", "monitoring"),
+        "promtail" => k("Promtail", "Log shipper", "monitoring"),
+        "otel-collector" => k("OTel Collector", "Telemetry", "monitoring"),
         "vert" => k("VERT", "File converter", "tools"),
         "stirling-pdf" => k("Stirling-PDF", "PDF toolbox", "tools"),
         "homepage" => k("Homepage", "Old dashboard", "tools"),
@@ -81,6 +92,7 @@ pub fn lookup(key: &str) -> Option<Known> {
         // Games
         "minecraft" | "minecraft-server" => k("Minecraft", "Survival", "games"),
         "romm" => k("RomM", "ROM library", "games"),
+        "playit" => k("Playit", "Minecraft tunnel", "games"),
         // System
         "tailscale" => k("Tailscale", "Private access", "system"),
         _ => return None,

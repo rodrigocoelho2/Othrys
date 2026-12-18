@@ -27,7 +27,7 @@
 		}
 		return [...m.entries()].sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || a[0].localeCompare(b[0]));
 	};
-	const ORDER = ['apps', 'media', 'automation', 'infrastructure', 'secrets & code', 'tools', 'games', 'system'];
+	const ORDER = ['apps', 'media', 'automation', 'infrastructure', 'monitoring', 'secrets & code', 'tools', 'games', 'system'];
 	const rank = (g) => (ORDER.includes(g) ? ORDER.indexOf(g) : g === 'other' ? 999 : 100);
 	const STATE_RANK = { running: 0, restarting: 1, unknown: 2, stopped: 3, missing: 4 };
 	const serviceGroups = $derived(
