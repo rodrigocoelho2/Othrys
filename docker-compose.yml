@@ -1,6 +1,6 @@
-# Othrys no Prometheus: hub + agente no mesmo nó.
-# Quando o Atlas estiver pronto, o hub muda-se para lá e aqui fica só o agente
-# (ver deploy/atlas e deploy/prometheus-agent).
+# Desenvolvimento local / nó único: hub + agente no mesmo nó.
+# Em produção (desde 2026-12-18) o hub corre no Atlas e o NAS só tem o agente:
+# ver deploy/atlas e deploy/prometheus-agent.
 name: othrys
 
 services:

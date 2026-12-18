@@ -1,4 +1,4 @@
-# Para mais tarde: só o agente no Prometheus, a ligar ao hub no Atlas pela tailnet.
+# Só o agente no Prometheus (NAS), ligado ao hub no Atlas pela LAN. Desde 2026-12-18:
 #   docker compose -f deploy/prometheus-agent/docker-compose.yml --env-file .env up -d --build
 name: othrys
 
@@ -13,8 +13,8 @@ services:
     privileged: true
     environment:
       OTHRYS_NODE: prometheus
-      # IP Tailscale do Atlas
-      OTHRYS_HUB_URL: ws://${ATLAS_TAILSCALE_IP}:7780/agent/ws
+      # IP do Atlas na LAN
+      OTHRYS_HUB_URL: ws://${ATLAS_HUB_HOST:-192.168.1.191}:7780/agent/ws
       OTHRYS_AGENT_TOKEN: ${PROMETHEUS_AGENT_TOKEN}
       OTHRYS_DISKS: ${PROMETHEUS_DISKS:-/volume1}
       OTHRYS_FILE_ROOTS: ${PROMETHEUS_FILE_ROOTS:-/volume1/docker}

@@ -1,4 +1,4 @@
-# Para mais tarde: hub + agente no Atlas. Corre a partir da raiz do repositório:
+# Hub + agente no Atlas (desde 2026-12-18). No Atlas o repositório está em /opt/docker/apps/Othrys:
 #   docker compose -f deploy/atlas/docker-compose.yml --env-file .env up -d --build
 name: othrys
 
@@ -24,6 +24,8 @@ services:
     volumes:
       - ../../data:/data
       - ${GLANCE_CONFIG_DIR:-../../data/no-glance}:/glance:ro
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"   # imagem local
     mem_limit: 128m
 
   othrys-agent:
@@ -39,11 +41,12 @@ services:
       OTHRYS_HUB_URL: ws://127.0.0.1:7780/agent/ws
       OTHRYS_AGENT_TOKEN: ${ATLAS_AGENT_TOKEN}
       OTHRYS_DISKS: /
-      OTHRYS_FILE_ROOTS: ${ATLAS_FILE_ROOTS:-}
-      OTHRYS_SHELL_USER: ${ATLAS_SHELL_USER:-}
+      OTHRYS_FILE_ROOTS: ${ATLAS_FILE_ROOTS:-/opt/docker}
+      OTHRYS_SHELL_USER: ${ATLAS_SHELL_USER:-rodas}
       TZ: Europe/Lisbon
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      # Monta aqui as pastas de ATLAS_FILE_ROOTS, ex.: - /srv:/srv
+      # Pastas de ATLAS_FILE_ROOTS (explorador de ficheiros)
+      - /opt/docker:/opt/docker
     depends_on: [othrys-hub]
     mem_limit: 128m

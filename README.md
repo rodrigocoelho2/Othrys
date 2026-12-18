@@ -4,7 +4,7 @@ Control centre for the homelab: the **prometheus** and **atlas** nodes (Titans; 
 
 ```
  Browser (SvelteKit) ──SSE / WebSocket──► othrys-hub ◄──WebSocket── othrys-agent (prometheus)
-                                           │ SQLite   ◄──WebSocket── othrys-agent (atlas, later)
+                                           │ SQLite   ◄──WebSocket── othrys-agent (atlas, same node as the hub)
                                            └ Discord sign-in
 ```
 
@@ -58,14 +58,14 @@ If a sign-in is refused, the page shows the Discord user ID to put in `OTHRYS_DI
 cd /volume1/docker/apps/Othrys && git pull && docker compose up -d --build
 ```
 
-## When Atlas is ready
+## Deployment (since 2026-12-18)
 
-The hub moves to Atlas and Prometheus keeps only the agent:
+The hub runs on **Atlas** (192.168.1.191) with its own agent; **Prometheus** keeps only the agent, which dials the hub over the LAN.
 
-- on Atlas: `docker compose -f deploy/atlas/docker-compose.yml --env-file .env up -d --build`
-- on Prometheus: stop the current stack and run `deploy/prometheus-agent/docker-compose.yml` with `ATLAS_TAILSCALE_IP` in `.env`.
-
-Copy `data/` to Atlas to keep the history.
+- Atlas (`/opt/docker/apps/Othrys`): `docker compose -f deploy/atlas/docker-compose.yml --env-file .env up -d --build`
+- Prometheus: `docker compose -f deploy/prometheus-agent/docker-compose.yml --env-file .env up -d --build`
+- `.env` holds `ATLAS_AGENT_TOKEN` and `PROMETHEUS_AGENT_TOKEN`; `OTHRYS_AGENT_TOKENS` lists both.
+- The Discord redirect is `http://192.168.1.191:7780/auth/callback`.
 
 ## Settings
 
