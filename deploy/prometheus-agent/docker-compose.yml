@@ -16,7 +16,7 @@ services:
       # IP do Atlas na LAN
       OTHRYS_HUB_URL: ws://${ATLAS_HUB_HOST:-192.168.1.191}:7780/agent/ws
       OTHRYS_AGENT_TOKEN: ${PROMETHEUS_AGENT_TOKEN}
-      OTHRYS_DISKS: ${PROMETHEUS_DISKS:-/volume1}
+      OTHRYS_DISKS: ${PROMETHEUS_DISKS:-/volume1,/volume2}
       OTHRYS_FILE_ROOTS: ${PROMETHEUS_FILE_ROOTS:-/volume1/docker}
       OTHRYS_SHELL_USER: ${PROMETHEUS_SHELL_USER:-Rodas}
       TZ: Europe/Lisbon

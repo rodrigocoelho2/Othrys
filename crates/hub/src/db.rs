@@ -180,8 +180,9 @@ impl Db {
 
     pub fn update_service(&self, id: i64, s: &StoredService) -> Result<bool> {
         let n = self.conn().execute(
-            "UPDATE services SET kind=?2, name=?3, url=?4, node=?5, grp=?6, icon=?7, description=?8, check_url=?9, hidden=?10 WHERE id=?1",
-            params![id, s.kind, s.name, s.url, s.node, s.group, s.icon, s.description, s.check_url, s.hidden as i64],
+            "UPDATE services SET kind=?2, name=?3, url=?4, node=?5, grp=?6, icon=?7, description=?8, check_url=?9, hidden=?10,
+             container=COALESCE(?11, container) WHERE id=?1",
+            params![id, s.kind, s.name, s.url, s.node, s.group, s.icon, s.description, s.check_url, s.hidden as i64, s.container],
         )?;
         Ok(n > 0)
     }

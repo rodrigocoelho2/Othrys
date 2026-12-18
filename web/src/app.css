@@ -42,3 +42,5 @@ h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.01em; }
 .label { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
 input[type='search'], input[type='text'] { font: inherit; color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .bar > div { transition: none; } }
+
+.othrys-tip { position: fixed; z-index: 1000; pointer-events: none; padding: 5px 9px; border-radius: 7px; background: #222a36; border: 1px solid #2f3a4a; color: #e7ecf2; font: 500 12px Inter, sans-serif; white-space: nowrap; box-shadow: 0 6px 18px #0008; }

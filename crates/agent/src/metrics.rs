@@ -102,9 +102,12 @@ fn cpu_temp(components: &Components) -> Option<f32> {
     preferred.or_else(|| temps.iter().map(|(_, t)| *t).fold(None, |a: Option<f32>, t| Some(a.map_or(t, |a| a.max(t)))))
 }
 
-/// Ocupação de um caminho montado (statvfs), ex.: /volume1.
+/// Ocupação de um caminho montado (statvfs), ex.: /volume1. Com `pid: host` o agente vê o disco
+/// do próprio nó por /proc/1/root, por isso não é preciso montar cada volume no contentor.
 fn disk_usage(path: &str) -> Option<Disk> {
-    let c = std::ffi::CString::new(path).ok()?;
+    let host = format!("/proc/1/root{}", if path.starts_with('/') { path.to_string() } else { format!("/{path}") });
+    let real = if std::path::Path::new(&host).is_dir() { host } else { path.to_string() };
+    let c = std::ffi::CString::new(real).ok()?;
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
         return None;

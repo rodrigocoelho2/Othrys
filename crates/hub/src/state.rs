@@ -62,6 +62,8 @@ pub struct App {
     pub conn_seq: AtomicU64,
     /// Acorda o ciclo de serviços quando a UI muda algum.
     pub services_changed: tokio::sync::Notify,
+    /// Última página de feed montada (mercados, RSS…), com a hora.
+    pub feed_cache: tokio::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>>,
 }
 
 pub enum TermEvent {
@@ -86,6 +88,7 @@ impl App {
             terms: Mutex::new(HashMap::new()),
             conn_seq: AtomicU64::new(1),
             services_changed: tokio::sync::Notify::new(),
+            feed_cache: tokio::sync::Mutex::new(None),
         }
     }
 

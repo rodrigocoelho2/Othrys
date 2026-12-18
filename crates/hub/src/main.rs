@@ -6,6 +6,7 @@ mod auth;
 mod catalog;
 mod config;
 mod db;
+mod feed;
 mod icons;
 mod services;
 mod state;
@@ -33,6 +34,7 @@ async fn main() -> Result<()> {
     let app = Arc::new(state::App::new(cfg, db));
 
     tokio::spawn(services::run(app.clone()));
+    tokio::spawn(icons::copy_glance_icons(app.clone()));
     tokio::spawn(state::maintenance(app.clone()));
 
     let web_dir = app.cfg.web_dir.clone();

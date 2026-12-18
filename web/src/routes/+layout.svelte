@@ -13,6 +13,7 @@
 	const nav = $derived([
 		{ href: '/', label: 'Overview', active: path === '/' },
 		{ href: firstNode ? `/nodes/${firstNode}` : '/', label: 'Containers', active: path.startsWith('/nodes') },
+		{ href: '/feed', label: 'Feed', active: path === '/feed' },
 		{ href: '/files', label: 'Files', active: path === '/files' },
 		{ href: '/terminal', label: 'Terminal', active: path === '/terminal' }
 	]);

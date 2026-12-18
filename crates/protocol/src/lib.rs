@@ -38,6 +38,8 @@ pub enum HubMsg {
     TermInput { session: String, data: String },
     TermResize { session: String, cols: u16, rows: u16 },
     TermClose { session: String },
+    /// Logs de um contentor em direto; a saída vem como TermOutput/TermExit desta sessão.
+    LogsOpen { session: String, container_id: String, tail: u32 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

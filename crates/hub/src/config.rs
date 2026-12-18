@@ -23,6 +23,9 @@ pub struct Config {
     pub agent_tokens: HashMap<String, String>,
     /// glance.yml para a importação única (bookmarks e sites). Depois disso não é lido mais.
     pub glance_file: Option<String>,
+    /// Endereço do Glance (ex.: http://192.168.1.191:8091) para copiar os ícones próprios dele
+    /// (`/assets/icons/*.svg`) para data/icons-custom. Opcional; só copia os que faltam.
+    pub glance_url: Option<String>,
     /// nó -> hosts/IPs que lhe pertencem (para etiquetar serviços)
     pub node_hosts: HashMap<String, Vec<String>>,
     pub public_url: String,
@@ -89,6 +92,7 @@ impl Config {
             web_dir: get("OTHRYS_WEB_DIR").unwrap_or_else(|| "./web/build".into()),
             agent_tokens,
             glance_file: get("OTHRYS_GLANCE_CONFIG"),
+            glance_url: get("OTHRYS_GLANCE_URL").map(|u| u.trim_end_matches('/').to_string()),
             node_hosts,
             public_url: get("OTHRYS_PUBLIC_URL").unwrap_or_else(|| "http://localhost:7780".into()).trim_end_matches('/').to_string(),
             discord,

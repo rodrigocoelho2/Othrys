@@ -48,7 +48,11 @@ pub fn router() -> Router<Arc<App>> {
         .route("/nodes/{node}/files/rename", post(rename))
         .route("/nodes/{node}/files/delete", post(delete))
         .route("/nodes/{node}/terminal", get(terminal))
+        .route("/nodes/{node}/logs", get(logs))
+        .route("/icons/custom/{name}", axum::routing::put(crate::icons::upload).layer(DefaultBodyLimit::max(600 * 1024)))
         .route("/icon", get(crate::icons::handler))
+        .route("/feed", get(crate::feed::get_feed))
+        .route("/feed/config", get(crate::feed::get_config).put(crate::feed::put_config))
         .route("/services", post(create_service))
         .route("/services/{id}", axum::routing::put(update_service).delete(delete_service))
 }
@@ -61,7 +65,7 @@ fn clean(mut s: StoredService) -> Result<StoredService, ApiError> {
     if s.name.is_empty() || s.name.len() > 100 {
         return Err(err(StatusCode::BAD_REQUEST, "name is required (max 100 characters)"));
     }
-    let no_url_ok = s.url.is_empty() && s.container.is_some();
+    let no_url_ok = s.url.is_empty() && s.container.as_deref().is_some_and(|c| !c.trim().is_empty());
     if !no_url_ok && (!(s.url.starts_with("http://") || s.url.starts_with("https://")) || url::Url::parse(&s.url).is_err()) {
         return Err(err(StatusCode::BAD_REQUEST, "url must start with http:// or https://"));
     }
@@ -74,6 +78,10 @@ fn clean(mut s: StoredService) -> Result<StoredService, ApiError> {
     s.icon = opt(s.icon);
     s.description = opt(s.description);
     s.check_url = opt(s.check_url);
+    s.container = opt(s.container).map(|c| c.to_lowercase());
+    if s.container.as_ref().is_some_and(|c| c.len() > 80 || !c.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_.".contains(ch))) {
+        return Err(err(StatusCode::BAD_REQUEST, "container must be a stack or container name"));
+    }
     Ok(s)
 }
 
@@ -415,6 +423,60 @@ struct TermQuery {
     rows: Option<u16>,
 }
 
+/// O browser envia cookies também em WebSockets de outros sites: só aceitamos a nossa origem.
+fn same_origin(headers: &HeaderMap) -> bool {
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|o| url::Url::parse(o).ok())
+        .is_some_and(|o| o.host_str().map(|h| match o.port() { Some(p) => format!("{h}:{p}"), None => h.to_string() }).as_deref() == Some(host))
+}
+
+#[derive(Deserialize)]
+struct LogsQuery {
+    container: String,
+    tail: Option<u32>,
+}
+
+/// Logs de um contentor em direto, pelo mesmo túnel dos terminais (só leitura).
+async fn logs(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(node): Path<String>,
+    Query(q): Query<LogsQuery>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    if let Err(e) = require_user(&app, &headers) {
+        return e.into_response();
+    }
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "logs must be opened from Othrys itself").into_response();
+    }
+    let (tx, id) = {
+        let nodes = app.nodes.read().await;
+        let Some(n) = nodes.get(&node) else { return (StatusCode::NOT_FOUND, "unknown node").into_response() };
+        let Some(tx) = n.tx.clone() else { return (StatusCode::SERVICE_UNAVAILABLE, "node is offline").into_response() };
+        let Some(c) = n.containers.iter().find(|c| c.id == q.container || c.name == q.container) else {
+            return (StatusCode::NOT_FOUND, "unknown container").into_response();
+        };
+        (tx, c.id.clone())
+    };
+    let tail = q.tail.unwrap_or(300);
+    ws.on_upgrade(move |socket| async move {
+        let session = hex::encode(rand::random::<[u8; 8]>());
+        let (out_tx, out_rx) = mpsc::channel::<TermEvent>(512);
+        app.terms.lock().unwrap_or_else(|e| e.into_inner()).insert(session.clone(), (node.clone(), out_tx));
+        if tx.send(HubMsg::LogsOpen { session: session.clone(), container_id: id, tail }).await.is_err() {
+            app.terms.lock().unwrap_or_else(|e| e.into_inner()).remove(&session);
+            return;
+        }
+        relay(socket, session.clone(), tx.clone(), out_rx).await;
+        app.terms.lock().unwrap_or_else(|e| e.into_inner()).remove(&session);
+        let _ = tx.send(HubMsg::TermClose { session }).await;
+    })
+}
+
 /// Mensagens do browser: {"t":"i","d":"<texto>"} (teclas) ou {"t":"r","c":80,"r":24} (tamanho).
 #[derive(Deserialize)]
 struct BrowserMsg {
@@ -435,14 +497,7 @@ async fn terminal(
         Ok(u) => u,
         Err(e) => return e.into_response(),
     };
-    // O browser envia cookies também em WebSockets de outros sites: só aceitamos a nossa origem.
-    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let origin_ok = headers
-        .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|o| url::Url::parse(o).ok())
-        .is_some_and(|o| o.host_str().map(|h| match o.port() { Some(p) => format!("{h}:{p}"), None => h.to_string() }).as_deref() == Some(host));
-    if !origin_ok {
+    if !same_origin(&headers) {
         return (StatusCode::FORBIDDEN, "terminal must be opened from Othrys itself").into_response();
     }
     let tx = {

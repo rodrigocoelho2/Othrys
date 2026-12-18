@@ -15,6 +15,7 @@ services:
       # Só para a importação única dos bookmarks/sites do Glance no 1.º arranque. Pode ficar
       # ou sair: depois da importação o Othrys não volta a ler o Glance.
       OTHRYS_GLANCE_CONFIG: /glance/${GLANCE_CONFIG_FILE:-glance.yml}
+      OTHRYS_GLANCE_URL: ${OTHRYS_GLANCE_URL:-}
       OTHRYS_PUBLIC_URL: ${OTHRYS_PUBLIC_URL}
       DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}

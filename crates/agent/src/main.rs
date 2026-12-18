@@ -201,6 +201,7 @@ async fn run_session(cfg: &Config, docker: &Option<docker::Docker>) -> Result<()
             HubMsg::TermInput { session, data } => terms.input(&session, &data),
             HubMsg::TermResize { session, cols, rows } => terms.resize(&session, cols, rows),
             HubMsg::TermClose { session } => terms.close(&session),
+            HubMsg::LogsOpen { session, container_id, tail } => terms.open_logs(session, docker.clone(), container_id, tail, tx.clone()),
             HubMsg::ContainerAction { request_id, container_id, action } => {
                 let docker = docker.clone();
                 let tx = tx.clone();

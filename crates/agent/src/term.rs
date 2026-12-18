@@ -119,6 +119,46 @@ impl Terminals {
     }
 }
 
+impl Terminals {
+    /// Logs do contentor em direto (últimas `tail` linhas e depois tudo o que vier). Fecha com TermClose.
+    pub fn open_logs(&self, session: String, docker: Option<crate::docker::Docker>, id: String, tail: u32, out: mpsc::Sender<AgentMsg>) {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        self.lock().insert(session.clone(), tx);
+        let terms = self.clone();
+        tokio::spawn(async move {
+            let result: Result<()> = async {
+                let docker = docker.ok_or_else(|| anyhow::anyhow!("Docker is not available on this node"))?;
+                let opts = bollard::query_parameters::LogsOptionsBuilder::default()
+                    .follow(true)
+                    .stdout(true)
+                    .stderr(true)
+                    .timestamps(true)
+                    .tail(&tail.clamp(10, 5000).to_string())
+                    .build();
+                let mut stream = docker.inner().logs(&id, Some(opts));
+                loop {
+                    tokio::select! {
+                        chunk = stream.next() => match chunk {
+                            Some(Ok(log)) => { if out.send(output(&session, &log.into_bytes())).await.is_err() { break; } }
+                            Some(Err(e)) => return Err(e.into()),
+                            None => break,
+                        },
+                        ctl = rx.recv() => if ctl.is_none() { break },
+                    }
+                }
+                Ok(())
+            }
+            .await;
+            terms.lock().remove(&session);
+            let message = match result {
+                Ok(()) => "log stream ended".to_string(),
+                Err(e) => format!("{e:#}"),
+            };
+            let _ = out.send(AgentMsg::TermExit { session, message }).await;
+        });
+    }
+}
+
 fn output(session: &str, bytes: &[u8]) -> AgentMsg {
     AgentMsg::TermOutput { session: session.to_string(), data: STANDARD.encode(bytes) }
 }

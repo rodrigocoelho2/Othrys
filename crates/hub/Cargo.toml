@@ -23,4 +23,5 @@ hex = "0.4"
 base64 = "0.22"
 rand = "0.9"
 url = "2"
+feed-rs = "2"
 tokio-stream = { version = "0.1", features = ["sync"] }

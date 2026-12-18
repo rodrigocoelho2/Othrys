@@ -485,8 +485,53 @@ fn walk(v: &Value, dir: &Path, out: &mut Vec<ServiceDef>, depth: usize) {
     }
 }
 
+/// Uma vez: os apps que o Glance mostrava como "not deployed" (sem contentor) ficam também no
+/// Othrys, no Atlas. Quando um destes contentores aparecer, o cartão passa a segui-lo.
+fn seed_not_deployed_once(app: &App) {
+    if app.db.setting("seeded_not_deployed").is_some() {
+        return;
+    }
+    let stored = app.db.services().unwrap_or_default();
+    for key in ["holo", "dexo", "hearthstack", "vert", "stirling-pdf", "homepage"] {
+        if stored.iter().any(|s| s.container.as_deref() == Some(key)) {
+            continue;
+        }
+        let Some(k) = catalog::lookup(key) else { continue };
+        let _ = app.db.insert_service(&StoredService {
+            id: 0,
+            kind: "service".into(),
+            name: k.name.into(),
+            url: String::new(),
+            node: Some("atlas".into()),
+            group: Some(k.category.into()),
+            icon: Some(icon_candidates(None, key)),
+            description: k.desc.map(str::to_string),
+            check_url: None,
+            hidden: false,
+            container: Some(key.into()),
+        });
+    }
+    if !stored.iter().any(|s| s.url.contains(":8006")) {
+        let _ = app.db.insert_service(&StoredService {
+            id: 0,
+            kind: "link".into(),
+            name: "Proxmox".into(),
+            url: "https://192.168.1.190:8006".into(),
+            node: Some("atlas".into()),
+            group: Some("infrastructure".into()),
+            icon: Some("di:proxmox".into()),
+            description: Some("Hypervisor (atlas-pve)".into()),
+            check_url: None,
+            hidden: false,
+            container: None,
+        });
+    }
+    let _ = app.db.set_setting("seeded_not_deployed", "1");
+}
+
 pub async fn run(app: Arc<App>) {
     import_glance_once(&app);
+    seed_not_deployed_once(&app);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         // Serviços internos com certificados próprios: só verificamos se respondem.

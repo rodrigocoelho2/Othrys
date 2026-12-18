@@ -1,10 +1,13 @@
 <script>
 	/** Pequeno gráfico de linha em SVG. */
-	let { values = [], color = '#5AB0FF', max = null, label = '' } = $props();
+	/** `fit`: scale between the lowest and highest value (prices) instead of from zero. */
+	let { values = [], color = '#5AB0FF', max = null, label = '', fit = false } = $props();
 	const points = $derived.by(() => {
 		if (values.length < 2) return '';
-		const top = max ?? Math.max(...values, 1);
-		return values.map((v, i) => `${((i / (values.length - 1)) * 200).toFixed(1)},${(42 - (Math.min(v, top) / top) * 38).toFixed(1)}`).join(' ');
+		const top = max ?? Math.max(...values, fit ? -Infinity : 1);
+		const low = fit ? Math.min(...values) : 0;
+		const range = top - low || 1;
+		return values.map((v, i) => `${((i / (values.length - 1)) * 200).toFixed(1)},${(42 - ((Math.min(v, top) - low) / range) * 38).toFixed(1)}`).join(' ');
 	});
 </script>
 
@@ -12,6 +15,6 @@
 	{#if points}
 		<polyline {points} fill="none" stroke={color} stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
 	{:else}
-		<text x="0" y="28" fill="#7D8898" font-size="11">a juntar dados…</text>
+		<text x="0" y="28" fill="#7D8898" font-size="11">collecting data…</text>
 	{/if}
 </svg>
