@@ -11,14 +11,21 @@
 	let fit;
 	let term;
 
+	/** Fit only when the terminal is on screen: a hidden tab (display: none) measures as ~100 px
+	 * and would tell the shell it has ~10 columns, which breaks wide output like docker compose. */
+	function safeFit() {
+		if (!fit || !el || el.offsetWidth < 80 || el.offsetHeight < 40) return;
+		try {
+			fit.fit();
+		} catch {}
+	}
+
 	$effect(() => {
 		// A hidden tab can't be measured: fit again when it comes back.
 		if (active && fit) {
 			requestAnimationFrame(() => {
-				try {
-					fit.fit();
-					term.focus();
-				} catch {}
+				safeFit();
+				term?.focus();
 			});
 		}
 	});
@@ -43,9 +50,7 @@
 		fit = new FitAddon();
 		term.loadAddon(fit);
 		term.open(el);
-		try {
-			fit.fit();
-		} catch {}
+		safeFit();
 
 		const q = new URLSearchParams({ cols: String(term.cols), rows: String(term.rows) });
 		if (container) q.set('container', container);
@@ -58,9 +63,7 @@
 		ws.onopen = () => {
 			onstatus('open');
 			// The tab may have been fitted after the URL was built: tell the shell the real size now.
-			try {
-				fit.fit();
-			} catch {}
+			safeFit();
 			ws.send(JSON.stringify({ t: 'r', c: term.cols, r: term.rows }));
 		};
 		ws.onmessage = (e) => {
@@ -83,11 +86,7 @@
 		term.onData((d) => send({ t: 'i', d }));
 		term.onResize(({ cols, rows }) => send({ t: 'r', c: cols, r: rows }));
 
-		const ro = new ResizeObserver(() => {
-			try {
-				fit.fit();
-			} catch {}
-		});
+		const ro = new ResizeObserver(safeFit);
 		ro.observe(el);
 		term.focus();
 
