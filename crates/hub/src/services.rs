@@ -241,12 +241,54 @@ fn group_url(app: &App, g: &AppGroup, preferred: Option<u16>) -> (Option<String>
     (None, other_port)
 }
 
+/// Contentores de passagem que não são apps: o nome antigo que o docker compose dá ao recriar
+/// (`4306a615cdcd_alloy`), os do Watchtower/Portainer ao trocar a imagem (`sonarr-replaced-48f78e7c5cd5`,
+/// `alloy-replacement-8a23e29861f0`) e os `docker run` sem nome, que o Docker chama `kind_booth`.
+fn transient(name: &str, stack: Option<&str>) -> bool {
+    let hex12 = |s: &str| s.len() == 12 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    if name.split_once('_').is_some_and(|(a, b)| hex12(a) && !b.is_empty()) {
+        return true;
+    }
+    for mark in ["-replaced-", "-replacement-"] {
+        if let Some(i) = name.rfind(mark) {
+            if i > 0 && hex12(&name[i + mark.len()..]) {
+                return true;
+            }
+        }
+    }
+    stack.is_none() && random_docker_name(name)
+}
+
+/// `adjetivo_apelido` (com um número no fim, às vezes): o nome que o Docker inventa.
+fn random_docker_name(name: &str) -> bool {
+    let Some((a, b)) = name.split_once('_') else { return false };
+    let b = b.trim_end_matches(|c: char| c.is_ascii_digit());
+    [a, b].iter().all(|w| w.len() >= 2 && w.bytes().all(|c| c.is_ascii_lowercase()))
+}
+
 /// Regista no Othrys os apps novos (a correr ou parados). Depois disso são cartões normais,
 /// que se editam na UI; um app que desapareça fica como "not deployed".
 fn sync_apps(app: &App, nodes: &std::collections::BTreeMap<String, crate::state::NodeState>) {
-    let stored = app.db.services().unwrap_or_default();
-    for g in groups(nodes) {
+    let mut stored = app.db.services().unwrap_or_default();
+    let all = groups(nodes);
+    // Cartões que ficaram de contentores de passagem e já não existem: apagar.
+    stored.retain(|s| {
+        let Some(key) = s.container.as_deref() else { return true };
+        let gone = !all.iter().any(|g| g.key == key && s.node.as_ref().is_none_or(|n| n == &g.node));
+        let junk = transient(key, Some("")) || (random_docker_name(key) && s.url.is_empty() && s.group.as_deref() == Some("other"));
+        if gone && junk {
+            let _ = app.db.delete_service(s.id);
+            info!(app = %key, "removed a card for a temporary container");
+            return false;
+        }
+        true
+    });
+    for g in all {
         if catalog::NOISE.contains(&g.key.as_str()) || group_state(&g.containers) == "missing" {
+            continue;
+        }
+        let main_stack = g.containers.first().and_then(|c| c.stack.as_deref());
+        if transient(&g.key, main_stack) {
             continue;
         }
         // Já registado (mesmo que escondido)? Só completa o URL se ainda não tinha.
@@ -596,6 +638,20 @@ async fn check(client: &reqwest::Client, mut v: ServiceView) -> ServiceView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skips_temporary_containers() {
+        assert!(transient("4306a615cdcd_alloy", Some("monitoring-nas")));
+        assert!(transient("sonarr-replaced-48f78e7c5cd5", Some("arr")));
+        assert!(transient("alloy-replacement-8a23e29861f0", None));
+        assert!(transient("kind_booth", None));
+        assert!(transient("determined_cartwright", None));
+        assert!(!transient("kind_booth", Some("x")));
+        assert!(!transient("alloy", None));
+        assert!(!transient("kardia-website", Some("kardia")));
+        assert!(!transient("shared_sql2", Some("db")));
+        assert!(!transient("othrys-agent", None));
+    }
 
     #[test]
     fn pretty_names() {
