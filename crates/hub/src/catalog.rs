@@ -57,6 +57,7 @@ pub fn lookup(key: &str) -> Option<Known> {
         "nginx-proxy-manager" => Known { name: "Nginx Proxy Manager", desc: Some("Reverse proxy"), category: "infrastructure", port: Some(81) },
         "cloudflared" => k("Cloudflared", "Public tunnel", "infrastructure"),
         "crowdsec" => k("CrowdSec", "Intrusion detection", "infrastructure"),
+        "portainer_agent" | "portainer-agent" => Known { name: "Portainer Agent", desc: Some("Linked to the main Portainer"), category: "infrastructure", port: None },
         "portainer" | "portainer-ce" => Known { name: "Portainer", desc: Some("Containers"), category: "infrastructure", port: Some(9000) },
         "shared-sql" | "mssql" | "sql-server" => Known { name: "SQL Server", desc: None, category: "infrastructure", port: None },
         "watchtower" => k("Watchtower", "Auto updates", "infrastructure"),

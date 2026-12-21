@@ -58,7 +58,9 @@ pub struct ServiceView {
 }
 
 /// Portas que não são HTTP (SSH, bases de dados, DNS, Minecraft…): não viram serviços.
-const NOT_HTTP: &[u16] = &[21, 22, 25, 53, 1433, 1883, 3306, 5432, 5672, 6379, 25565, 27017];
+// 9001: o Portainer Agent só fala TLS com o Portainer e não tem página; verificá-lo por http
+// enchia o log dele de "TLS handshake error" de 30 em 30 segundos.
+const NOT_HTTP: &[u16] = &[21, 22, 25, 53, 1433, 1883, 3306, 5432, 5672, 6379, 9001, 25565, 27017];
 
 fn same_url(a: &str, b: &str) -> bool {
     a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'))
