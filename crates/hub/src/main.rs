@@ -8,6 +8,8 @@ mod config;
 mod db;
 mod feed;
 mod icons;
+mod issues;
+mod proxmox;
 mod services;
 mod state;
 
@@ -35,6 +37,8 @@ async fn main() -> Result<()> {
 
     tokio::spawn(services::run(app.clone()));
     tokio::spawn(icons::copy_glance_icons(app.clone()));
+    tokio::spawn(proxmox::run(app.clone()));
+    tokio::spawn(issues::run(app.clone()));
     tokio::spawn(state::maintenance(app.clone()));
 
     let web_dir = app.cfg.web_dir.clone();

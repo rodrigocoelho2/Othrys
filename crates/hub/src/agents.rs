@@ -50,7 +50,8 @@ async fn handle(app: Arc<App>, node: String, mut socket: WebSocket) {
         warn!(%node, claimed = %info.node, "agent claims to be another node; refused");
         return;
     }
-    if info.protocol != PROTOCOL_VERSION {
+    // v2 agents still work (no stacks or disk health): the update script updates both anyway.
+    if !(2..=PROTOCOL_VERSION).contains(&info.protocol) {
         app.log(Some(&node), "error", &format!("agent speaks protocol v{} but the hub expects v{}: update both", info.protocol, PROTOCOL_VERSION), None);
         return;
     }
@@ -148,7 +149,13 @@ async fn on_message(app: &Arc<App>, node: &str, msg: AgentMsg) {
                 app.log(Some(node), kind, &text, None);
             }
         }
-        AgentMsg::ActionResult { ref request_id, .. } | AgentMsg::FileResult { ref request_id, .. } => {
+        AgentMsg::Health(h) => {
+            let mut nodes = app.nodes.write().await;
+            let Some(n) = nodes.get_mut(node) else { return };
+            n.health = Some(h);
+            app.emit(Event::Node(App::view(node, n)));
+        }
+        AgentMsg::ActionResult { ref request_id, .. } | AgentMsg::FileResult { ref request_id, .. } | AgentMsg::StackResult { ref request_id, .. } => {
             let id = request_id.clone();
             let waiter = app.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             if let Some(w) = waiter {

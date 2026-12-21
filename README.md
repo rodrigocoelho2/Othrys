@@ -19,6 +19,10 @@ Control centre for the homelab: the **prometheus** and **atlas** nodes (Titans; 
 
 - **Overview** — nodes with live CPU/RAM/disks/network/uptime/temperature, services with status, links, activity.
 - **Node page** — 24 h charts, one bar per volume (`OTHRYS_DISKS`, read from the node itself through `/proc/1/root`, no extra mounts), a scrollable container table with icon buttons (logs, restart, stop, start, console; stop and restart ask for a second click), and at the bottom a shell panel with a tab per node and live logs of the container you pick (with a regex filter, warnings and errors highlighted).
+- **Stacks** — every docker compose project on the nodes, found from the containers' labels. Open one to edit its compose file (YAML is checked before saving, the old file is kept as `.bak`) and run `pull`, `up -d`, `restart`, `stop` or `down` with the output live. The agent reads the files through `/proc/1/root` and runs the node's own `docker compose` with `nsenter`, so nothing extra is mounted. Portainer stacks (`/data/compose/N`) are found through Portainer's data mount. Othrys's own stack is refused (use the update script).
+- **Proxmox** — with `OTHRYS_PROXMOX_URL` and `OTHRYS_PROXMOX_TOKEN` the hub reads the host (CPU, RAM, storages), its VMs and LXCs (start, shutdown, reboot), the newest backup of each guest and the last backup runs. Token: in Proxmox, Datacenter → Permissions → API Tokens → Add (user `root@pam`, ID `othrys`, privilege separation on), then Permissions → Add → API Token Permission: path `/`, role `PVEAuditor`, and path `/vms`, role `PVEVMUser`. The value is `root@pam!othrys=<secret>`. Proxmox's own certificate is accepted without checking (LAN only; `OTHRYS_PROXMOX_INSECURE=false` to check it).
+- **Disks & backups** — SMART from `smartctl` in the agent (every 6 h; temperature, hours, reallocated/pending sectors, SSD wear), the disks the Proxmox API reports, folders to watch (`OTHRYS_BACKUP_CHECKS=name=folder=hours;…`, the newest file must be younger) and Proxmox backups older than `OTHRYS_BACKUP_MAX_HOURS` (26). Problems show at the top of the Overview and in Activity when they start and end.
+- **Phone** — below 760 px a tab bar replaces the sidebar. Othrys can be added to the home screen; to install it as a full app (service worker) it needs https, e.g. `sudo tailscale serve --bg --https=8443 http://localhost:7780` on Atlas, then add `https://atlas.<tailnet>.ts.net:8443` to `OTHRYS_PUBLIC_URL` (after the LAN one) and `https://atlas.<tailnet>.ts.net:8443/auth/callback` as a redirect in the Discord app.
 - **Feed** — markets (Yahoo Finance symbols), RSS feeds (selfh.st by default), subreddits and Hacker News, fetched by the hub and cached for 10 minutes. Edit it on the page (**Edit feed**).
 - **Files** — browse the folders in `OTHRYS_FILE_ROOTS` (e.g. `/volume1/docker`), edit text files (Ctrl+S), upload, download, create, rename, delete. Paths are resolved on the agent and anything outside those folders is refused (symlinks and `..` included). Saved files keep their owner and permissions; new files get the owner of their folder.
 - **Terminal** — a shell on the node (the agent enters the host with `nsenter` and runs `su - Rodas`) or a console inside any container (`docker exec`), in tabs.
@@ -65,16 +69,27 @@ cd /volume1/docker/apps/Othrys && git pull && docker compose up -d --build
 
 The hub runs on **Atlas** (192.168.1.191) with its own agent; **Prometheus** keeps only the agent, which dials the hub over the LAN.
 
+**Update both nodes with one command**, on Atlas in `/opt/docker/apps/Othrys`:
+
+```bash
+./scripts/update.sh              # git pull, build, NAS agent, then Atlas
+./scripts/update.sh --atlas-only # or --nas-only
+```
+
+It builds both images on Atlas, sends the agent image and `deploy/prometheus-agent/stack/docker-compose.yml` to `/volume1/docker/stacks/othrys-agent` over plain SSH (UGOS has no SFTP), recreates the agent there with `sudo docker compose -p othrys-agent --env-file stack.env up -d`, and last recreates the Atlas containers in a detached process, so it also works from Othrys's own terminal. It asks for the NAS password once (SSH) and for sudo on the NAS; with `ssh-copy-id Rodas@192.168.1.179` only for sudo. `OTHRYS_NAS_SSH` and `OTHRYS_NAS_DIR` change the target.
+
+By hand:
+
 - Atlas (`/opt/docker/apps/Othrys`): `docker compose -f deploy/atlas/docker-compose.yml --env-file .env up -d --build`
-- Prometheus: `docker compose -f deploy/prometheus-agent/docker-compose.yml --env-file .env up -d --build`
+- Prometheus: the image `othrys-agent:local` built on Atlas, `docker save | ssh … docker load`, then `sudo docker compose -p othrys-agent --env-file stack.env up -d` in `/volume1/docker/stacks/othrys-agent`.
 - `.env` holds `ATLAS_AGENT_TOKEN` and `PROMETHEUS_AGENT_TOKEN`; `OTHRYS_AGENT_TOKENS` lists both.
 - The Discord redirect is `http://192.168.1.191:7780/auth/callback`.
 
 ## Settings
 
-**Hub:** `OTHRYS_AGENT_TOKENS` (`node:token,…`, required), `OTHRYS_BIND` (`0.0.0.0:7780`), `OTHRYS_DATA` (`/data`), `OTHRYS_GLANCE_CONFIG` (one-time import), `OTHRYS_GLANCE_URL` (copies Glance's own icons), `OTHRYS_NODE_HOSTS` (`node=ip,ip;node=ip`), `OTHRYS_PUBLIC_URL`, `OTHRYS_RETENTION_DAYS` (7), `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `OTHRYS_DISCORD_ALLOWED_IDS` (usernames or IDs), `OTHRYS_SESSION_SECRET`.
+**Hub:** `OTHRYS_AGENT_TOKENS` (`node:token,…`, required), `OTHRYS_BIND` (`0.0.0.0:7780`), `OTHRYS_DATA` (`/data`), `OTHRYS_GLANCE_CONFIG` (one-time import), `OTHRYS_GLANCE_URL` (copies Glance's own icons), `OTHRYS_NODE_HOSTS` (`node=ip,ip;node=ip`), `OTHRYS_PUBLIC_URL` (comma separated, main first), `OTHRYS_PROXMOX_URL`, `OTHRYS_PROXMOX_TOKEN`, `OTHRYS_PROXMOX_INSECURE` (true), `OTHRYS_BACKUP_MAX_HOURS` (26), `OTHRYS_RETENTION_DAYS` (7), `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `OTHRYS_DISCORD_ALLOWED_IDS` (usernames or IDs), `OTHRYS_SESSION_SECRET`.
 
-**Agent:** `OTHRYS_NODE`, `OTHRYS_AGENT_TOKEN` (both required), `OTHRYS_HUB_URL` (`ws://127.0.0.1:7780/agent/ws`), `OTHRYS_DISKS` (`/`), `OTHRYS_FILE_ROOTS` (empty = no file browser), `OTHRYS_TERMINAL` (`true`), `OTHRYS_SHELL_USER` (empty = root), `OTHRYS_SHELL_CMD` (overrides the node shell command), `OTHRYS_METRICS_SECONDS` (2), `OTHRYS_CONTAINERS_SECONDS` (10).
+**Agent:** `OTHRYS_NODE`, `OTHRYS_AGENT_TOKEN` (both required), `OTHRYS_HUB_URL` (`ws://127.0.0.1:7780/agent/ws`), `OTHRYS_DISKS` (`/`), `OTHRYS_FILE_ROOTS` (empty = no file browser), `OTHRYS_TERMINAL` (`true`), `OTHRYS_SHELL_USER` (empty = root), `OTHRYS_SHELL_CMD` (overrides the node shell command), `OTHRYS_STACKS` (true), `OTHRYS_SMART` (true), `OTHRYS_BACKUP_CHECKS`, `OTHRYS_NSENTER` (true; false when the agent runs on the node itself), `OTHRYS_METRICS_SECONDS` (2), `OTHRYS_CONTAINERS_SECONDS` (10).
 
 The node terminal needs the agent container to run with `pid: host` and `privileged: true` (already in the compose files). With `docker.sock` mounted the agent is root-equivalent on the node anyway; this does not add to that, but it is why Othrys must never be exposed outside the LAN/Tailscale.
 

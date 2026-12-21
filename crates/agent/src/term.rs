@@ -18,7 +18,7 @@ use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use tokio::{io::AsyncWriteExt, sync::mpsc};
 use tracing::{info, warn};
 
-enum Ctl {
+pub(crate) enum Ctl {
     Input(Vec<u8>),
     Resize(u16, u16),
 }
@@ -76,6 +76,17 @@ impl Terminals {
 
     /// Fechar = largar o canal; a sessão termina o processo sozinha.
     pub fn close(&self, session: &str) {
+        self.lock().remove(session);
+    }
+
+    /// Uma sessão só de saída (ex.: docker compose): o canal fecha quando o hub a fecha.
+    pub(crate) fn register(&self, session: &str) -> mpsc::UnboundedReceiver<Ctl> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.lock().insert(session.to_string(), tx);
+        rx
+    }
+
+    pub(crate) fn unregister(&self, session: &str) {
         self.lock().remove(session);
     }
 
@@ -159,7 +170,7 @@ impl Terminals {
     }
 }
 
-fn output(session: &str, bytes: &[u8]) -> AgentMsg {
+pub(crate) fn output(session: &str, bytes: &[u8]) -> AgentMsg {
     AgentMsg::TermOutput { session: session.to_string(), data: STANDARD.encode(bytes) }
 }
 

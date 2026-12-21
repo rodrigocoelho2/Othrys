@@ -1,0 +1,31 @@
+# Stack othrys-agent no NAS, em /volume1/docker/stacks/othrys-agent (com o stack.env ao lado).
+# A imagem othrys-agent:local é construída no Atlas; o scripts/update.sh copia-a para cá
+# juntamente com este ficheiro e recria o contentor. À mão:
+#   sudo docker compose -p othrys-agent --env-file stack.env up -d
+name: othrys-agent
+
+services:
+  othrys-agent:
+    image: othrys-agent:local
+    container_name: othrys-agent
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    privileged: true
+    environment:
+      OTHRYS_NODE: prometheus
+      # IP do Atlas na LAN
+      OTHRYS_HUB_URL: ws://${ATLAS_HUB_HOST:-192.168.1.191}:7780/agent/ws
+      OTHRYS_AGENT_TOKEN: ${PROMETHEUS_AGENT_TOKEN}
+      OTHRYS_DISKS: ${PROMETHEUS_DISKS:-/volume1,/volume2}
+      OTHRYS_FILE_ROOTS: ${PROMETHEUS_FILE_ROOTS:-/volume1/docker}
+      OTHRYS_SHELL_USER: ${PROMETHEUS_SHELL_USER:-Rodas}
+      # Pastas de backup a vigiar: nome=pasta=horas;… ex.: Docker data=/volume2/backup/docker=26
+      OTHRYS_BACKUP_CHECKS: ${PROMETHEUS_BACKUP_CHECKS:-}
+      TZ: Europe/Lisbon
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1:/volume1
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"   # imagem local
+    mem_limit: 160m

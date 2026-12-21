@@ -126,6 +126,19 @@
 	</p>
 </div>
 
+{#if app.issues.length}
+	<section class="card issues" aria-label="Problems">
+		{#each app.issues.slice(0, 3) as i (i.key)}
+			<a class="issue" class:error={i.level === 'error'} href={i.href}>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.5 20h19z" /><path d="M12 10v4M12 17h.01" /></svg>
+				<span style="flex: 1">{i.title}</span>
+				<span class="dim" style="font-size: 12px; white-space: nowrap">{ago(i.since)}</span>
+			</a>
+		{/each}
+		{#if app.issues.length > 3}<a class="issue more" href="/health">and {app.issues.length - 3} more</a>{/if}
+	</section>
+{/if}
+
 <div class="nodes">
 	{#each app.nodes as n (n.name)}
 		{@const color = nodeColor(n.name)}
@@ -298,6 +311,12 @@
 </div>
 
 <style>
+	.issues { display: flex; flex-direction: column; overflow: hidden; border-color: #5a4520; }
+	.issue { display: flex; align-items: center; gap: 12px; padding: 12px 16px; color: #f7e2b5; text-decoration: none; background: #2a2112; font-size: 14px; }
+	.issue + .issue { border-top: 1px solid #4a3a1c; }
+	.issue.error { background: #2e1818; color: #ffc4c4; }
+	.issue.more { color: #c9b58a; font-size: 13px; }
+	.issue svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 	.top { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 	.search { flex: 1 1 320px; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); }
 	.search input { flex: 1; background: none; border: 0; outline: 0; min-width: 0; }

@@ -69,6 +69,12 @@ impl Docker {
                     ports,
                     cpu_pct: None,
                     mem_bytes: None,
+                    stack_dir: labels.get("com.docker.compose.project.working_dir").cloned(),
+                    stack_files: labels
+                        .get("com.docker.compose.project.config_files")
+                        .map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
+                        .unwrap_or_default(),
+                    stack_service: labels.get("com.docker.compose.service").cloned(),
                 }
             })
             .collect();

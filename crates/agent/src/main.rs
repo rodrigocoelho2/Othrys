@@ -4,7 +4,9 @@
 
 mod docker;
 mod files;
+mod health;
 mod metrics;
+mod stacks;
 mod term;
 
 use std::time::Duration;
@@ -26,6 +28,10 @@ struct Config {
     files: files::Files,
     terminal: bool,
     term: term::TermConfig,
+    /// Ler e gravar stacks e correr docker compose (OTHRYS_STACKS, por omissão ligado).
+    stacks: bool,
+    backup_checks: Vec<health::Check>,
+    smart: bool,
 }
 
 impl Config {
@@ -49,6 +55,9 @@ impl Config {
             ),
             terminal: get("OTHRYS_TERMINAL").map(|v| v != "false" && v != "0").unwrap_or(true),
             term: term::TermConfig::from_env(),
+            stacks: get("OTHRYS_STACKS").map(|v| v != "false" && v != "0").unwrap_or(true),
+            backup_checks: health::parse_checks(&get("OTHRYS_BACKUP_CHECKS").unwrap_or_default()),
+            smart: get("OTHRYS_SMART").map(|v| v != "false" && v != "0").unwrap_or(true),
         })
     }
 }
@@ -93,7 +102,9 @@ async fn run_session(cfg: &Config, docker: &Option<docker::Docker>) -> Result<()
 
     let (tx, mut rx) = mpsc::channel::<AgentMsg>(64);
 
-    tx.send(AgentMsg::Hello(metrics::node_info(&cfg.node, cfg.files.roots(), cfg.terminal))).await?;
+    let mut info = metrics::node_info(&cfg.node, cfg.files.roots(), cfg.terminal);
+    info.stacks = cfg.stacks && docker.is_some();
+    tx.send(AgentMsg::Hello(info)).await?;
     let terms = term::Terminals::default();
 
     // Métricas do nó.
@@ -144,6 +155,35 @@ async fn run_session(cfg: &Config, docker: &Option<docker::Docker>) -> Result<()
                         }
                     }
                     Err(e) => warn!("error listing containers: {e:#}"),
+                }
+            }
+        })
+    };
+
+    // Discos (SMART de 6 em 6 horas) e backups (de hora a hora).
+    let (health_tx, mut health_rx) = mpsc::channel::<()>(2);
+    let health_task = {
+        let tx = tx.clone();
+        let checks = cfg.backup_checks.clone();
+        let smart_on = cfg.smart;
+        tokio::spawn(async move {
+            let mut smart: (Vec<othrys_protocol::DiskHealth>, Option<String>) = (vec![], Some("SMART is off (OTHRYS_SMART=false)".into()));
+            let mut smart_at: Option<std::time::Instant> = None;
+            let mut tick = tokio::time::interval(Duration::from_secs(3600));
+            loop {
+                let forced = tokio::select! {
+                    _ = tick.tick() => false,
+                    Some(()) = health_rx.recv() => true,
+                };
+                if smart_on && (forced || smart_at.is_none_or(|t| t.elapsed() > Duration::from_secs(6 * 3600))) {
+                    smart = tokio::task::spawn_blocking(health::smart).await.unwrap_or_else(|e| (vec![], Some(e.to_string())));
+                    smart_at = Some(std::time::Instant::now());
+                }
+                let checks = checks.clone();
+                let s = smart.clone();
+                let Ok(h) = tokio::task::spawn_blocking(move || health::collect(&checks, &s)).await else { continue };
+                if tx.send(AgentMsg::Health(h)).await.is_err() {
+                    break;
                 }
             }
         })
@@ -201,6 +241,34 @@ async fn run_session(cfg: &Config, docker: &Option<docker::Docker>) -> Result<()
             HubMsg::TermInput { session, data } => terms.input(&session, &data),
             HubMsg::TermResize { session, cols, rows } => terms.resize(&session, cols, rows),
             HubMsg::TermClose { session } => terms.close(&session),
+            HubMsg::RefreshHealth => {
+                let _ = health_tx.try_send(());
+            }
+            HubMsg::Stack { request_id, op } => {
+                let tx = tx.clone();
+                let docker = docker.clone();
+                let on = cfg.stacks;
+                tokio::spawn(async move {
+                    let result = if on { stacks::run_op(docker, op).await.map_err(|e| format!("{e:#}")) } else { Err("stacks are off on this node (OTHRYS_STACKS=false)".into()) };
+                    let _ = tx.send(AgentMsg::StackResult { request_id, result }).await;
+                });
+            }
+            HubMsg::StackRun { session, project, action } => {
+                if cfg.stacks {
+                    info!(%project, action = action.as_str(), "docker compose requested by hub");
+                    stacks::run(&terms, session, docker.clone(), project, action, tx.clone());
+                    let refresh_tx = refresh_tx.clone();
+                    tokio::spawn(async move {
+                        // A lista de contentores muda durante e depois do compose.
+                        for s in [3, 10, 30] {
+                            tokio::time::sleep(Duration::from_secs(s)).await;
+                            let _ = refresh_tx.try_send(());
+                        }
+                    });
+                } else {
+                    let _ = tx.send(AgentMsg::TermExit { session, message: "stacks are off on this node (OTHRYS_STACKS=false)".into() }).await;
+                }
+            }
             HubMsg::LogsOpen { session, container_id, tail } => terms.open_logs(session, docker.clone(), container_id, tail, tx.clone()),
             HubMsg::ContainerAction { request_id, container_id, action } => {
                 let docker = docker.clone();
@@ -225,6 +293,7 @@ async fn run_session(cfg: &Config, docker: &Option<docker::Docker>) -> Result<()
     terms.close_all();
     metrics_task.abort();
     containers_task.abort();
+    health_task.abort();
     writer.abort();
     result
 }

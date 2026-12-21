@@ -20,6 +20,7 @@ pub fn node_info(node: &str, file_roots: Vec<String>, terminal: bool) -> NodeInf
         cpu_cores: cpus.len(),
         file_roots,
         terminal,
+        stacks: false,
     }
 }
 

@@ -96,8 +96,8 @@ pub fn require_admin(app: &App, headers: &HeaderMap) -> Result<Session, (StatusC
     current_user(app, headers).ok_or((StatusCode::UNAUTHORIZED, "not signed in or session expired"))
 }
 
-fn cookie_header(app: &App, name: &str, value: &str, max_age: i64, path: &str) -> String {
-    let secure = if app.cfg.public_url.starts_with("https://") { "; Secure" } else { "" };
+fn cookie_header(base: &str, name: &str, value: &str, max_age: i64, path: &str) -> String {
+    let secure = if base.starts_with("https://") { "; Secure" } else { "" };
     format!("{name}={value}; Path={path}; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}")
 }
 
@@ -108,11 +108,12 @@ pub fn router() -> Router<Arc<App>> {
         .route("/logout", post(logout))
 }
 
-fn redirect_uri(app: &App) -> String {
-    format!("{}/auth/callback", app.cfg.public_url)
+fn redirect_uri(base: &str) -> String {
+    format!("{base}/auth/callback")
 }
 
-async fn login(State(app): State<Arc<App>>) -> Response {
+async fn login(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let base = app.cfg.public_url_for(&headers);
     let Some(d) = &app.cfg.discord else {
         return (StatusCode::NOT_FOUND, "Discord sign-in is not configured").into_response();
     };
@@ -122,11 +123,11 @@ async fn login(State(app): State<Arc<App>>) -> Response {
         .append_pair("client_id", &d.client_id)
         .append_pair("response_type", "code")
         .append_pair("scope", "identify")
-        .append_pair("redirect_uri", &redirect_uri(&app))
+        .append_pair("redirect_uri", &redirect_uri(&base))
         .append_pair("state", &state)
         .append_pair("prompt", "none");
     (
-        [(header::SET_COOKIE, cookie_header(&app, STATE_COOKIE, &state, 600, "/auth"))],
+        [(header::SET_COOKIE, cookie_header(&base, STATE_COOKIE, &state, 600, "/auth"))],
         Redirect::to(url.as_str()),
     )
         .into_response()
@@ -154,6 +155,7 @@ struct DiscordUser {
 
 async fn callback(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<CallbackQuery>) -> Response {
     let Some(d) = &app.cfg.discord else { return StatusCode::NOT_FOUND.into_response() };
+    let base = app.cfg.public_url_for(&headers);
     if let Some(e) = q.error {
         return (StatusCode::BAD_REQUEST, format!("Discord refused: {e}")).into_response();
     }
@@ -172,7 +174,7 @@ async fn callback(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Que
             ("client_secret", d.client_secret.as_str()),
             ("grant_type", "authorization_code"),
             ("code", code.as_str()),
-            ("redirect_uri", redirect_uri(&app).as_str()),
+            ("redirect_uri", redirect_uri(&base).as_str()),
         ])
         .send()
         .await
@@ -216,8 +218,8 @@ async fn callback(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Que
     app.log(None, "info", &format!("{name} signed in"), Some(&name));
     let mut resp = Redirect::to("/").into_response();
     let h = resp.headers_mut();
-    h.append(header::SET_COOKIE, cookie_header(&app, SESSION_COOKIE, &encode_session(&app, &session), SESSION_DAYS * 86_400, "/").parse().expect("cookie"));
-    h.append(header::SET_COOKIE, cookie_header(&app, STATE_COOKIE, "", 0, "/auth").parse().expect("cookie"));
+    h.append(header::SET_COOKIE, cookie_header(&base, SESSION_COOKIE, &encode_session(&app, &session), SESSION_DAYS * 86_400, "/").parse().expect("cookie"));
+    h.append(header::SET_COOKIE, cookie_header(&base, STATE_COOKIE, "", 0, "/auth").parse().expect("cookie"));
     resp
 }
 
@@ -226,6 +228,7 @@ fn bad_gateway(e: reqwest::Error) -> Response {
     (StatusCode::BAD_GATEWAY, "could not reach Discord").into_response()
 }
 
-async fn logout(State(app): State<Arc<App>>) -> Response {
-    ([(header::SET_COOKIE, cookie_header(&app, SESSION_COOKIE, "", 0, "/"))], Redirect::to("/")).into_response()
+async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let base = app.cfg.public_url_for(&headers);
+    ([(header::SET_COOKIE, cookie_header(&base, SESSION_COOKIE, "", 0, "/"))], Redirect::to("/")).into_response()
 }

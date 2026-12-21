@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// Versão do protocolo. O hub recusa agentes com uma versão diferente.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Maior ficheiro que se lê ou escreve de uma vez (o conteúdo vai em base64 na mensagem).
 pub const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
@@ -23,6 +23,10 @@ pub enum AgentMsg {
     /// Bytes do terminal, em base64.
     TermOutput { session: String, data: String },
     TermExit { session: String, message: String },
+    /// Resposta a um HubMsg::Stack.
+    StackResult { request_id: String, result: Result<StackReply, String> },
+    /// Saúde dos discos (SMART) e dos backups vigiados; enviado no arranque e de 6 em 6 horas.
+    Health(Health),
 }
 
 /// Mensagens enviadas pelo hub ao agente.
@@ -40,6 +44,125 @@ pub enum HubMsg {
     TermClose { session: String },
     /// Logs de um contentor em direto; a saída vem como TermOutput/TermExit desta sessão.
     LogsOpen { session: String, container_id: String, tail: u32 },
+    /// Ler ou gravar os ficheiros compose de uma stack (o agente valida o caminho pelos labels).
+    Stack { request_id: String, op: StackOp },
+    /// `docker compose <action>` de uma stack no próprio nó; a saída vem como TermOutput/TermExit.
+    StackRun { session: String, project: String, action: StackAction },
+    /// Ler já a saúde dos discos e backups (botão "Check now").
+    RefreshHealth,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum StackOp {
+    Read { project: String },
+    Write { project: String, file: String, data: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "reply", rename_all = "snake_case")]
+pub enum StackReply {
+    Files {
+        project: String,
+        dir: String,
+        /// Os ficheiros compose (labels com.docker.compose.project.config_files), pela ordem.
+        files: Vec<StackFile>,
+        env_files: Vec<String>,
+        /// false quando os ficheiros não estão no nó (ex.: stack do Portainer em /data/compose/N).
+        editable: bool,
+        note: Option<String>,
+    },
+    Saved { file: String, mtime: i64 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StackFile {
+    pub path: String,
+    pub data: String,
+    pub mtime: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StackAction {
+    Pull,
+    Up,
+    Restart,
+    Stop,
+    Down,
+}
+
+impl StackAction {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "pull" => Self::Pull,
+            "up" => Self::Up,
+            "restart" => Self::Restart,
+            "stop" => Self::Stop,
+            "down" => Self::Down,
+            _ => return None,
+        })
+    }
+    pub fn args(&self) -> &'static [&'static str] {
+        match self {
+            Self::Pull => &["pull"],
+            Self::Up => &["up", "-d", "--remove-orphans"],
+            Self::Restart => &["restart"],
+            Self::Stop => &["stop"],
+            Self::Down => &["down"],
+        }
+    }
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Pull => "pull",
+            Self::Up => "up -d",
+            Self::Restart => "restart",
+            Self::Stop => "stop",
+            Self::Down => "down",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Health {
+    pub ts: i64,
+    pub disks: Vec<DiskHealth>,
+    pub backups: Vec<BackupCheck>,
+    /// Porque não há discos (ex.: smartctl em falta, disco virtual).
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct DiskHealth {
+    pub device: String,
+    pub model: String,
+    pub serial: Option<String>,
+    /// hdd, ssd ou nvme
+    pub kind: String,
+    pub size_bytes: u64,
+    /// SMART overall-health: Some(true) = PASSED.
+    pub passed: Option<bool>,
+    pub temp_c: Option<f32>,
+    pub power_on_hours: Option<u64>,
+    pub reallocated: Option<u64>,
+    pub pending: Option<u64>,
+    pub uncorrectable: Option<u64>,
+    pub media_errors: Option<u64>,
+    /// Desgaste de SSD/NVMe, em %.
+    pub percent_used: Option<u8>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct BackupCheck {
+    pub name: String,
+    pub path: String,
+    /// Hora (unix) do ficheiro mais recente lá dentro.
+    pub newest: Option<i64>,
+    pub max_hours: u32,
+    pub files: u64,
+    pub bytes: u64,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -126,6 +249,9 @@ pub struct NodeInfo {
     /// Se o agente aceita abrir terminais.
     #[serde(default)]
     pub terminal: bool,
+    /// O agente sabe ler/gravar stacks e correr docker compose.
+    #[serde(default)]
+    pub stacks: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -170,4 +296,11 @@ pub struct Container {
     /// Labels `othrys.*` e `glance.*` do contentor (name, url, icon, group, description, hide…), sem o prefixo.
     #[serde(default)]
     pub glance: BTreeMap<String, String>,
+    /// Pasta e ficheiros compose da stack (labels com.docker.compose.project.*).
+    #[serde(default)]
+    pub stack_dir: Option<String>,
+    #[serde(default)]
+    pub stack_files: Vec<String>,
+    #[serde(default)]
+    pub stack_service: Option<String>,
 }

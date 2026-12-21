@@ -6,17 +6,44 @@
 	import { nodeColor } from '#lib/format.js';
 
 	let { children } = $props();
-	onMount(start);
+	onMount(() => {
+		start();
+		// Install as an app: service workers only run on https (e.g. Tailscale Serve) or localhost.
+		if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+	});
 
 	const path = $derived(page.url.pathname);
 	const firstNode = $derived(app.nodes[0]?.name);
 	const nav = $derived([
 		{ href: '/', label: 'Overview', active: path === '/' },
-		{ href: firstNode ? `/nodes/${firstNode}` : '/', label: 'Containers', active: path.startsWith('/nodes') },
+		{ href: firstNode ? `/nodes/${firstNode}` : '/', label: 'Containers', active: path.startsWith('/nodes/') },
+		{ href: '/stacks', label: 'Stacks', active: path.startsWith('/stacks') },
+		...(app.proxmox?.configured ? [{ href: '/proxmox', label: 'Proxmox', active: path === '/proxmox' }] : []),
+		{ href: '/health', label: 'Disks & backups', active: path === '/health', badge: app.issues.filter((i) => i.href === '/health').length },
 		{ href: '/feed', label: 'Feed', active: path === '/feed' },
 		{ href: '/files', label: 'Files', active: path === '/files' },
 		{ href: '/terminal', label: 'Terminal', active: path === '/terminal' }
 	]);
+	// Phone: a tab bar at the bottom; the rest goes in "More".
+	const tabs = $derived([
+		{ href: '/', label: 'Overview', icon: 'home', active: path === '/' },
+		{ href: '/stacks', label: 'Stacks', icon: 'stack', active: path.startsWith('/stacks') },
+		{ href: '/nodes', label: 'Nodes', icon: 'server', active: path.startsWith('/nodes') || path === '/proxmox' },
+		{ href: '/feed', label: 'Feed', icon: 'feed', active: path === '/feed' }
+	]);
+	const ICONS = {
+		home: 'M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z',
+		stack: 'M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5',
+		server: 'M5 4h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM5 14h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zM8 7h.01M8 17h.01',
+		feed: 'M5 5h14M5 10h14M5 15h9M5 20h6',
+		more: 'M5 12h.01M12 12h.01M19 12h.01'
+	};
+	let more = $state(false);
+	$effect(() => {
+		path;
+		more = false;
+	});
+	const moreActive = $derived(['/files', '/terminal', '/health'].includes(path));
 </script>
 
 <div class="bg" aria-hidden="true"></div>
@@ -31,7 +58,7 @@
 		{#each nav as item (item.label)}
 			<a class="item" class:active={item.active} href={item.href}>
 				{item.label}
-				{#if item.soon}<span class="soon">soon</span>{/if}
+				{#if item.badge}<span class="badge" aria-label="{item.badge} problems">{item.badge}</span>{/if}
 			</a>
 		{/each}
 
@@ -58,6 +85,21 @@
 		</div>
 	</nav>
 
+	<header class="top">
+		<a class="brand" href="/">
+			<svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"
+				><path d="M3 23 L11 8 L15 15 L18 10 L25 23 Z" fill="none" stroke="#FF9F43" stroke-width="2" stroke-linejoin="round" /><circle cx="18" cy="6" r="2" fill="#5AB0FF" /></svg
+			>
+			<span>Othrys</span>
+		</a>
+		<span class="live" class:on={app.live} title={app.live ? 'live' : 'reconnecting'}></span>
+		{#if app.user}
+			{#if app.user.avatar}<img class="me" src={app.user.avatar} alt="Signed in as {app.user.username}" width="32" height="32" />{:else}<span class="avatar me">{app.user.username[0]}</span>{/if}
+		{:else if app.discord}
+			<a class="btn" href="/auth/login" style="height: 34px">Sign in</a>
+		{/if}
+	</header>
+
 	<main>
 		{#if !app.loaded}
 			<p class="muted">Loading…</p>
@@ -73,6 +115,39 @@
 			{@render children()}
 		{/if}
 	</main>
+
+	<nav class="tabbar" aria-label="Main">
+		{#each tabs as t (t.label)}
+			<a href={t.href} class:on={t.active} aria-current={t.active ? 'page' : undefined}>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[t.icon]} /></svg>
+				{t.label}
+			</a>
+		{/each}
+		<button type="button" class:on={moreActive || more} aria-expanded={more} aria-controls="more-sheet" onclick={() => (more = !more)}>
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS.more} style="stroke-width: 3" /></svg>
+			More
+			{#if app.issues.length}<span class="badge tab">{app.issues.length}</span>{/if}
+		</button>
+	</nav>
+	{#if more}
+		<button type="button" class="scrim" aria-label="Close the menu" onclick={() => (more = false)}></button>
+		<div class="sheet" id="more-sheet" role="dialog" aria-label="More">
+			<a class="item" href="/health">Disks & backups {#if app.issues.length}<span class="badge">{app.issues.length}</span>{/if}</a>
+			{#if app.proxmox?.configured}<a class="item" href="/proxmox">Proxmox</a>{/if}
+			<a class="item" href="/files">Files</a>
+			<a class="item" href="/terminal">Terminal</a>
+			<div class="who" style="margin-top: 8px">
+				{#if app.user}
+					<div style="flex: 1; min-width: 0; font-weight: 600">{app.user.username}</div>
+					<button class="btn" type="button" onclick={logout}>Sign out</button>
+				{:else if app.discord}
+					<a class="btn primary" href="/auth/login" style="width: 100%">Sign in with Discord</a>
+				{:else}
+					<div class="dim" style="font-size: 12px">Read-only mode.</div>
+				{/if}
+			</div>
+		</div>
+	{/if}
 </div>
 
 <style>
@@ -99,18 +174,54 @@
 		border-right: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 4px;
 	}
 	@media (min-width: 900px) { .side { max-width: 232px; min-height: 100vh; position: sticky; top: 0; align-self: flex-start; height: 100vh; } }
-	@media (max-width: 899px) {
+	@media (min-width: 761px) and (max-width: 899px) {
 		.side { flex-direction: row; flex-wrap: wrap; align-items: center; padding: 12px; border-right: 0; border-bottom: 1px solid var(--line-soft); }
 		.side .brand { width: 100%; padding: 2px 10px 8px; }
-		.side .label, .soon { display: none; }
-		.who { width: 100%; margin-top: 6px; padding-top: 10px; }
+		.side .label { display: none; }
+		.side .who { width: 100%; margin-top: 6px; padding-top: 10px; }
 	}
+	/* Phone: top bar + bottom tab bar instead of the sidebar. */
+	.top, .tabbar, .sheet, .scrim { display: none; }
+	@media (max-width: 760px) {
+		.side { display: none; }
+		.top {
+			display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 20; width: 100%;
+			padding: calc(10px + env(safe-area-inset-top)) 16px 10px; background: rgba(11, 14, 19, 0.92); backdrop-filter: blur(6px);
+			border-bottom: 1px solid var(--line-soft);
+		}
+		.top .brand { padding: 0; margin-right: auto; font-size: 19px; }
+		.live { width: 8px; height: 8px; border-radius: 4px; background: #5c6675; }
+		.live.on { background: var(--green); }
+		.me { width: 32px; height: 32px; border-radius: 16px; }
+		main { padding: 16px 14px calc(92px + env(safe-area-inset-bottom)); gap: 16px; }
+		.tabbar {
+			display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+			padding: 0 6px env(safe-area-inset-bottom); background: rgba(15, 19, 26, 0.96); backdrop-filter: blur(8px);
+			border-top: 1px solid var(--line-soft);
+		}
+		.tabbar a, .tabbar button {
+			flex: 1; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+			height: 62px; color: var(--muted); text-decoration: none; font: 500 11px var(--sans, Inter, sans-serif); background: none; border: 0; cursor: pointer;
+		}
+		.tabbar svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+		.tabbar .on { color: var(--text); }
+		.tabbar .on svg { stroke: #5ab0ff; }
+		.badge.tab { position: absolute; top: 6px; left: calc(50% + 6px); margin: 0; }
+		.scrim { display: block; position: fixed; inset: 0; z-index: 25; background: #0008; border: 0; }
+		.sheet {
+			display: flex; flex-direction: column; gap: 2px; position: fixed; left: 8px; right: 8px; z-index: 28;
+			bottom: calc(70px + env(safe-area-inset-bottom)); padding: 10px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line);
+			box-shadow: 0 -10px 30px #0009;
+		}
+		.sheet .item { padding: 13px 12px; font-size: 15px; }
+		.sheet .who { border-top: 1px solid var(--line-soft); padding: 12px 4px 2px; }
+	}
+	.badge { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #8a5a12; color: #fff3d6; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
 	.brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; color: var(--text); text-decoration: none; font: 700 20px var(--display); }
 	.item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; color: #b4bdca; text-decoration: none; }
 	.item:hover { background: #18202b; color: var(--text); }
 	.item.active { background: #18202b; color: #fff; }
-	.soon { margin-left: auto; font-size: 10px; color: var(--dim); border: 1px solid var(--line); border-radius: 8px; padding: 1px 6px; }
-	.who { margin-top: auto; padding: 14px 12px 0; border-top: 1px solid var(--line-soft); display: flex; align-items: center; gap: 10px; }
+		.who { margin-top: auto; padding: 14px 12px 0; border-top: 1px solid var(--line-soft); display: flex; align-items: center; gap: 10px; }
 	.who img, .avatar { width: 32px; height: 32px; border-radius: 16px; flex: 0 0 32px; }
 	.avatar { background: #5865f2; display: flex; align-items: center; justify-content: center; font-weight: 600; }
 	.link { background: none; border: 0; padding: 0; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }

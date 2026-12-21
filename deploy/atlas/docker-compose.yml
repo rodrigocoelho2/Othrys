@@ -1,5 +1,5 @@
-# Hub + agente no Atlas (desde 2026-12-18). No Atlas o repositório está em /opt/docker/apps/Othrys:
-#   docker compose -f deploy/atlas/docker-compose.yml --env-file .env up -d --build
+# Hub + agente no Atlas (desde 2026-12-18). No Atlas o repositório está em /opt/docker/apps/Othrys.
+# Para atualizar tudo (Atlas e NAS):  ./scripts/update.sh
 name: othrys
 
 services:
@@ -21,6 +21,10 @@ services:
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
       OTHRYS_DISCORD_ALLOWED_IDS: ${OTHRYS_DISCORD_ALLOWED_IDS:-}
       OTHRYS_SESSION_SECRET: ${OTHRYS_SESSION_SECRET:-}
+      # Proxmox (opcional): https://192.168.1.190:8006 e um token user@pam!othrys=<segredo>
+      OTHRYS_PROXMOX_URL: ${OTHRYS_PROXMOX_URL:-}
+      OTHRYS_PROXMOX_TOKEN: ${OTHRYS_PROXMOX_TOKEN:-}
+      OTHRYS_BACKUP_MAX_HOURS: ${OTHRYS_BACKUP_MAX_HOURS:-26}
       TZ: Europe/Lisbon
     # Para o hub verificar o Vaultwarden, que só responde pelo Tailscale Serve do NAS (HTTPS com o nome MagicDNS).
     extra_hosts:
@@ -47,6 +51,8 @@ services:
       OTHRYS_DISKS: /
       OTHRYS_FILE_ROOTS: ${ATLAS_FILE_ROOTS:-/opt/docker}
       OTHRYS_SHELL_USER: ${ATLAS_SHELL_USER:-rodas}
+      # Pastas de backup a vigiar: nome=pasta=horas;… (opcional)
+      OTHRYS_BACKUP_CHECKS: ${ATLAS_BACKUP_CHECKS:-}
       TZ: Europe/Lisbon
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

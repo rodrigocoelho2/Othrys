@@ -4,12 +4,12 @@ use std::{
     time::Duration,
 };
 
-use othrys_protocol::{AgentMsg, Container, HubMsg, Metrics, NodeInfo};
+use othrys_protocol::{AgentMsg, Container, Health, HubMsg, Metrics, NodeInfo};
 use serde::Serialize;
 use tokio::sync::{broadcast, mpsc, oneshot, RwLock};
 use tracing::warn;
 
-use crate::{config::Config, db::{Activity, Db}, services::ServiceView};
+use crate::{config::Config, db::{Activity, Db}, issues::Issue, proxmox::ProxmoxView, services::ServiceView};
 
 pub fn now() -> i64 {
     std::time::SystemTime::now()
@@ -29,6 +29,7 @@ pub struct NodeState {
     pub tx: Option<mpsc::Sender<HubMsg>>,
     pub conn_id: u64,
     pub last_db_write: i64,
+    pub health: Option<Health>,
 }
 
 #[derive(Serialize, Clone)]
@@ -39,6 +40,7 @@ pub struct NodeView {
     pub info: Option<NodeInfo>,
     pub metrics: Option<Metrics>,
     pub containers: Vec<Container>,
+    pub health: Option<Health>,
 }
 
 #[derive(Clone, Serialize)]
@@ -47,6 +49,8 @@ pub enum Event {
     Node(NodeView),
     Services(Vec<ServiceView>),
     Activity(Activity),
+    Proxmox(ProxmoxView),
+    Issues(Vec<Issue>),
 }
 
 pub struct App {
@@ -64,6 +68,9 @@ pub struct App {
     pub services_changed: tokio::sync::Notify,
     /// Última página de feed montada (mercados, RSS…), com a hora.
     pub feed_cache: tokio::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>>,
+    pub proxmox: RwLock<ProxmoxView>,
+    pub proxmox_changed: tokio::sync::Notify,
+    pub issues: RwLock<Vec<Issue>>,
 }
 
 pub enum TermEvent {
@@ -78,6 +85,7 @@ impl App {
             nodes.insert(node.clone(), NodeState::default());
         }
         let (events, _) = broadcast::channel(256);
+        let cfg_proxmox = cfg.proxmox.is_some();
         Self {
             cfg,
             db,
@@ -89,6 +97,9 @@ impl App {
             conn_seq: AtomicU64::new(1),
             services_changed: tokio::sync::Notify::new(),
             feed_cache: tokio::sync::Mutex::new(None),
+            proxmox: RwLock::new(ProxmoxView { configured: cfg_proxmox, ..Default::default() }),
+            proxmox_changed: tokio::sync::Notify::new(),
+            issues: RwLock::new(Vec::new()),
         }
     }
 
@@ -100,6 +111,7 @@ impl App {
             info: n.info.clone(),
             metrics: n.metrics.clone(),
             containers: n.containers.clone(),
+            health: n.health.clone(),
         }
     }
 

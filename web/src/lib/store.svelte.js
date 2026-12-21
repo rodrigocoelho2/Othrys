@@ -11,6 +11,8 @@ export const app = $state({
 	nodes: [],
 	services: [],
 	activity: [],
+	proxmox: { configured: false, nodes: [] },
+	issues: [],
 	query: ''
 });
 
@@ -31,6 +33,8 @@ export async function start() {
 		app.nodes = s.nodes;
 		app.services = s.services;
 		app.activity = s.activity;
+		app.proxmox = s.proxmox ?? app.proxmox;
+		app.issues = s.issues ?? [];
 		app.user = s.user;
 		app.actionsEnabled = s.actions_enabled;
 		app.loaded = true;
@@ -53,6 +57,8 @@ function listen() {
 		else app.nodes.push(n);
 	});
 	source.addEventListener('services', (e) => (app.services = JSON.parse(e.data)));
+	source.addEventListener('proxmox', (e) => (app.proxmox = JSON.parse(e.data)));
+	source.addEventListener('issues', (e) => (app.issues = JSON.parse(e.data)));
 	source.addEventListener('activity', (e) => {
 		app.activity = [JSON.parse(e.data), ...app.activity].slice(0, 50);
 	});
@@ -122,3 +128,53 @@ export const services = {
 	update: (id, s) => send('PUT', `/api/services/${id}`, s),
 	remove: (id) => send('DELETE', `/api/services/${id}`)
 };
+
+// ---------- stacks, health, Proxmox ----------
+
+/** Stacks from the container labels: one entry per (node, compose project). */
+export function stacksOf(nodes) {
+	const out = [];
+	for (const n of nodes) {
+		const by = new Map();
+		for (const c of n.containers ?? []) {
+			if (!c.stack) continue;
+			let s = by.get(c.stack);
+			if (!s) {
+				s = { node: n.name, name: c.stack, dir: c.stack_dir, files: c.stack_files ?? [], containers: [], running: 0, connected: n.connected, can: !!n.info?.stacks };
+				by.set(c.stack, s);
+			}
+			s.containers.push(c);
+			if (c.state === 'running') s.running++;
+		}
+		out.push(...by.values());
+	}
+	return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function bodyOrThrow(r) {
+	if (!r.ok) throw new Error((await r.text()) || r.statusText);
+	return r.json();
+}
+
+export async function readStack(node, project) {
+	return bodyOrThrow(await fetch(`/api/nodes/${encodeURIComponent(node)}/stacks/${encodeURIComponent(project)}`));
+}
+
+export async function saveStack(node, project, file, data) {
+	return bodyOrThrow(
+		await fetch(`/api/nodes/${encodeURIComponent(node)}/stacks/${encodeURIComponent(project)}`, {
+			method: 'PUT',
+			headers: { 'X-Othrys': '1', 'Content-Type': 'application/json' },
+			body: JSON.stringify({ file, data })
+		})
+	);
+}
+
+export async function refreshHealth(node) {
+	return bodyOrThrow(await fetch(`/api/nodes/${encodeURIComponent(node)}/health/refresh`, { method: 'POST', headers: { 'X-Othrys': '1' } }));
+}
+
+export async function guestAction(node, kind, vmid, action) {
+	const r = await fetch(`/api/proxmox/${encodeURIComponent(node)}/${kind}/${vmid}/${action}`, { method: 'POST', headers: { 'X-Othrys': '1' } });
+	return { ok: r.ok, message: r.ok ? '' : await r.text() };
+}

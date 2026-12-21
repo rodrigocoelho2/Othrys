@@ -201,7 +201,7 @@
 						{@const st = STATE[c.state] ?? { label: c.state, color: '#5c6675', text: 'var(--muted)' }}
 						<tr>
 							<th scope="row"><div class="cname"><Icon ref={c.glance?.icon ?? iconFor(c.image, c.name)} name={c.name} size={24} /><div><span class="mono">{c.name}</span>{#if c.ports.length}<div class="mono dim ports">{c.ports.join(' · ')}</div>{/if}</div></div></th>
-							<td class="muted">{c.stack ?? '—'}</td>
+							<td class="muted">{#if c.stack}<a class="stacklink" href={`/stacks/${node.name}/${encodeURIComponent(c.stack)}`}>{c.stack}</a>{:else}—{/if}</td>
 							<td><span class="state" style="color: {st.text}"><span class="dot" style="background: {st.color}"></span>{st.label}</span><div class="dim small">{c.status}</div></td>
 							<td class="mono">{c.state === 'running' ? cpu(c.cpu_pct) : '—'}</td>
 							<td class="mono">{c.state === 'running' ? bytes(c.mem_bytes) : '—'}</td>
@@ -326,6 +326,15 @@
 	.meter { height: 8px; border-radius: 4px; background: #222a36; overflow: hidden; }
 	.meter span { display: block; height: 100%; border-radius: 4px; }
 	.panels { display: flex; flex-wrap: wrap; gap: 16px; }
+	.stacklink { color: inherit; text-decoration: none; }
+	.stacklink:hover { color: var(--text); text-decoration: underline; }
+	/* Phone: keep name, state and actions; the rest is on the stack page or a wider screen. */
+	@media (max-width: 760px) {
+		.t th:nth-child(2), .t td:nth-child(2), .t th:nth-child(4), .t td:nth-child(4), .t th:nth-child(5), .t td:nth-child(5), .t th:nth-child(6), .t td:nth-child(6) { display: none; }
+		.t .ports { display: none; }
+		.scroll { max-height: none; }
+		.panel { height: 360px; }
+	}
 	.panel { min-width: 0; display: flex; flex-direction: column; overflow: hidden; height: 420px; }
 	.shell { flex: 3 1 520px; }
 	.logs { flex: 2 1 360px; }

@@ -31,7 +31,11 @@ EXPOSE 7780
 ENTRYPOINT ["/usr/local/bin/othrys-hub"]
 
 # ---- imagem do agente ----
-# Debian slim (e não distroless) porque o terminal do nó usa o `nsenter` do util-linux.
+# Debian slim (e não distroless) porque o terminal do nó usa o `nsenter` do util-linux,
+# e o smartctl (smartmontools) lê a saúde dos discos.
 FROM debian:bookworm-slim AS agent
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends smartmontools \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=rust /out/othrys-agent /usr/local/bin/othrys-agent
 ENTRYPOINT ["/usr/local/bin/othrys-agent"]

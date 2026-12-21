@@ -13,7 +13,7 @@ use axum::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{Stream, StreamExt};
-use othrys_protocol::{AgentMsg, ContainerAction, FileOp, FileReply, HubMsg, TermTarget, MAX_FILE_BYTES};
+use othrys_protocol::{AgentMsg, ContainerAction, FileOp, FileReply, HubMsg, StackAction, StackOp, StackReply, TermTarget, MAX_FILE_BYTES};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -49,6 +49,11 @@ pub fn router() -> Router<Arc<App>> {
         .route("/nodes/{node}/files/delete", post(delete))
         .route("/nodes/{node}/terminal", get(terminal))
         .route("/nodes/{node}/logs", get(logs))
+        .route("/nodes/{node}/stacks/{project}", get(stack_read).put(stack_write).layer(DefaultBodyLimit::max(2 * 1024 * 1024)))
+        .route("/nodes/{node}/stacks/{project}/run", get(stack_run))
+        .route("/nodes/{node}/health/refresh", post(health_refresh))
+        .route("/proxmox", get(crate::proxmox::view))
+        .route("/proxmox/{node}/{kind}/{vmid}/{action}", post(crate::proxmox::action))
         .route("/icons/custom/{name}", axum::routing::put(crate::icons::upload).layer(DefaultBodyLimit::max(600 * 1024)))
         .route("/icon", get(crate::icons::handler))
         .route("/feed", get(crate::feed::get_feed))
@@ -165,6 +170,8 @@ async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
         "nodes": app.node_views().await,
         "services": *app.services.read().await,
         "activity": app.db.recent_activity(30).unwrap_or_default(),
+        "proxmox": *app.proxmox.read().await,
+        "issues": *app.issues.read().await,
         "user": user,
         "actions_enabled": app.cfg.discord.is_some() && user.is_some(),
     }))
@@ -183,11 +190,15 @@ async fn events(
             Event::Node(_) => "node",
             Event::Services(_) => "services",
             Event::Activity(_) => "activity",
+            Event::Proxmox(_) => "proxmox",
+            Event::Issues(_) => "issues",
         };
         let data = match e {
             Event::Node(n) => serde_json::to_string(&n),
             Event::Services(s) => serde_json::to_string(&s),
             Event::Activity(a) => serde_json::to_string(&a),
+            Event::Proxmox(p) => serde_json::to_string(&p),
+            Event::Issues(i) => serde_json::to_string(&i),
         }
         .ok()?;
         Some(Ok(SseEvent::default().event(name).data(data)))
@@ -475,6 +486,115 @@ async fn logs(
         app.terms.lock().unwrap_or_else(|e| e.into_inner()).remove(&session);
         let _ = tx.send(HubMsg::TermClose { session }).await;
     })
+}
+
+async fn stack_op(app: &App, node: &str, op: StackOp) -> Result<StackReply, ApiError> {
+    match ask_agent(app, node, |request_id| HubMsg::Stack { request_id, op }, Duration::from_secs(30)).await? {
+        AgentMsg::StackResult { result: Ok(r), .. } => Ok(r),
+        AgentMsg::StackResult { result: Err(e), .. } => Err(err(StatusCode::BAD_REQUEST, e)),
+        _ => Err(err(StatusCode::BAD_GATEWAY, "unexpected reply from agent (update the agent?)")),
+    }
+}
+
+async fn node_does_stacks(app: &App, node: &str) -> Result<(), ApiError> {
+    let nodes = app.nodes.read().await;
+    let n = nodes.get(node).ok_or_else(|| err(StatusCode::NOT_FOUND, "unknown node"))?;
+    if !n.info.as_ref().is_some_and(|i| i.stacks) {
+        return Err(err(StatusCode::CONFLICT, "this node's agent is too old for stacks: update it"));
+    }
+    Ok(())
+}
+
+async fn stack_read(State(app): State<Arc<App>>, headers: HeaderMap, Path((node, project)): Path<(String, String)>) -> Response {
+    if let Err(e) = require_user(&app, &headers) {
+        return e.into_response();
+    }
+    if let Err(e) = node_does_stacks(&app, &node).await {
+        return e.into_response();
+    }
+    match stack_op(&app, &node, StackOp::Read { project }).await {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct StackWrite {
+    file: String,
+    data: String,
+}
+
+async fn stack_write(State(app): State<Arc<App>>, headers: HeaderMap, Path((node, project)): Path<(String, String)>, Json(body): Json<StackWrite>) -> Response {
+    let user = match require_admin(&app, &headers) {
+        Ok(u) => u,
+        Err(e) => return e.into_response(),
+    };
+    if let Err(e) = node_does_stacks(&app, &node).await {
+        return e.into_response();
+    }
+    let file = body.file.clone();
+    match stack_op(&app, &node, StackOp::Write { project: project.clone(), file: body.file, data: body.data }).await {
+        Ok(r) => {
+            app.log(Some(&node), "action", &format!("{} saved {} of {project}", user.username, file.rsplit('/').next().unwrap_or(&file)), Some(&user.username));
+            Json(r).into_response()
+        }
+        Err(e) => e.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct RunQuery {
+    action: String,
+}
+
+/// WebSocket com a saída de `docker compose <action>` (só leitura).
+async fn stack_run(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((node, project)): Path<(String, String)>,
+    Query(q): Query<RunQuery>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let user = match require_user(&app, &headers) {
+        Ok(u) => u,
+        Err(e) => return e.into_response(),
+    };
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "stacks must be run from Othrys itself").into_response();
+    }
+    let Some(action) = StackAction::parse(&q.action) else { return (StatusCode::BAD_REQUEST, "unknown action").into_response() };
+    if let Err(e) = node_does_stacks(&app, &node).await {
+        return e.into_response();
+    }
+    let tx = {
+        let nodes = app.nodes.read().await;
+        let Some(tx) = nodes.get(&node).and_then(|n| n.tx.clone()) else { return (StatusCode::SERVICE_UNAVAILABLE, "node is offline").into_response() };
+        tx
+    };
+    app.log(Some(&node), "action", &format!("{} ran {} on {project}", user.username, action.as_str()), Some(&user.username));
+    ws.on_upgrade(move |socket| async move {
+        let session = hex::encode(rand::random::<[u8; 8]>());
+        let (out_tx, out_rx) = mpsc::channel::<TermEvent>(512);
+        app.terms.lock().unwrap_or_else(|e| e.into_inner()).insert(session.clone(), (node.clone(), out_tx));
+        if tx.send(HubMsg::StackRun { session: session.clone(), project, action }).await.is_err() {
+            app.terms.lock().unwrap_or_else(|e| e.into_inner()).remove(&session);
+            return;
+        }
+        relay(socket, session.clone(), tx.clone(), out_rx).await;
+        app.terms.lock().unwrap_or_else(|e| e.into_inner()).remove(&session);
+        let _ = tx.send(HubMsg::TermClose { session }).await;
+    })
+}
+
+async fn health_refresh(State(app): State<Arc<App>>, headers: HeaderMap, Path(node): Path<String>) -> Response {
+    if let Err(e) = require_admin(&app, &headers) {
+        return e.into_response();
+    }
+    let tx = app.nodes.read().await.get(&node).and_then(|n| n.tx.clone());
+    match tx {
+        Some(tx) if tx.send(HubMsg::RefreshHealth).await.is_ok() => Json(json!({ "ok": true })).into_response(),
+        _ => (StatusCode::SERVICE_UNAVAILABLE, "node is offline").into_response(),
+    }
 }
 
 /// Mensagens do browser: {"t":"i","d":"<texto>"} (teclas) ou {"t":"r","c":80,"r":24} (tamanho).

@@ -15,6 +15,14 @@ impl Discord {
     }
 }
 
+pub struct Proxmox {
+    pub url: String,
+    /// PVEAPIToken: utilizador@realm!id=segredo
+    pub token: String,
+    /// O Proxmox usa um certificado próprio: aceitar sem validar (só na LAN).
+    pub insecure: bool,
+}
+
 pub struct Config {
     pub bind: String,
     pub data_dir: String,
@@ -28,7 +36,12 @@ pub struct Config {
     pub glance_url: Option<String>,
     /// nó -> hosts/IPs que lhe pertencem (para etiquetar serviços)
     pub node_hosts: HashMap<String, Vec<String>>,
-    pub public_url: String,
+    /// Endereços por onde se abre o Othrys (o primeiro é o principal), ex.: o IP na LAN e o
+    /// https do Tailscale. O login Discord volta para o mesmo por onde se entrou.
+    pub public_urls: Vec<String>,
+    pub proxmox: Option<Proxmox>,
+    /// Horas sem backup até ser aviso (Proxmox e pastas vigiadas sem horas próprias).
+    pub backup_max_hours: i64,
     pub discord: Option<Discord>,
     pub session_secret: Vec<u8>,
     pub retention_days: i64,
@@ -94,11 +107,47 @@ impl Config {
             glance_file: get("OTHRYS_GLANCE_CONFIG"),
             glance_url: get("OTHRYS_GLANCE_URL").map(|u| u.trim_end_matches('/').to_string()),
             node_hosts,
-            public_url: get("OTHRYS_PUBLIC_URL").unwrap_or_else(|| "http://localhost:7780".into()).trim_end_matches('/').to_string(),
+            public_urls: {
+                let v: Vec<String> = get("OTHRYS_PUBLIC_URL")
+                    .unwrap_or_else(|| "http://localhost:7780".into())
+                    .split(',')
+                    .map(|u| u.trim().trim_end_matches('/').to_string())
+                    .filter(|u| !u.is_empty())
+                    .collect();
+                if v.is_empty() { vec!["http://localhost:7780".into()] } else { v }
+            },
+            proxmox: match (get("OTHRYS_PROXMOX_URL"), get("OTHRYS_PROXMOX_TOKEN")) {
+                (Some(url), Some(token)) => {
+                    if !token.contains('!') || !token.contains('=') {
+                        bail!("OTHRYS_PROXMOX_TOKEN must look like user@pam!othrys=<secret>");
+                    }
+                    Some(Proxmox {
+                        url: url.trim_end_matches('/').to_string(),
+                        token,
+                        insecure: get("OTHRYS_PROXMOX_INSECURE").map(|v| v != "false" && v != "0").unwrap_or(true),
+                    })
+                }
+                _ => None,
+            },
+            backup_max_hours: get("OTHRYS_BACKUP_MAX_HOURS").and_then(|v| v.parse().ok()).unwrap_or(26),
             discord,
             session_secret,
             retention_days: get("OTHRYS_RETENTION_DAYS").and_then(|v| v.parse().ok()).unwrap_or(7),
         })
+    }
+
+    /// O endereço público por onde chegou este pedido (Host igual), ou o principal.
+    pub fn public_url_for(&self, headers: &axum::http::HeaderMap) -> String {
+        let host = headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
+        self.public_urls
+            .iter()
+            .find(|u| url::Url::parse(u).ok().is_some_and(|p| {
+                let h = p.host_str().unwrap_or("").to_lowercase();
+                let with_port = match p.port() { Some(port) => format!("{h}:{port}"), None => h.clone() };
+                host == with_port || host == h
+            }))
+            .unwrap_or(&self.public_urls[0])
+            .clone()
     }
 
     /// Nó a que pertence um host (IP ou nome), segundo OTHRYS_NODE_HOSTS.

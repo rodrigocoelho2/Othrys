@@ -165,7 +165,7 @@ fn absolute(raw: &str) -> Result<PathBuf> {
 
 /// Escreve para um ficheiro temporário na mesma pasta e troca no fim, para nunca deixar um ficheiro a meio.
 /// Mantém dono e permissões do ficheiro antigo; um ficheiro novo fica com o dono da pasta.
-fn write_atomic(p: &Path, bytes: &[u8], create_only: bool) -> Result<()> {
+pub(crate) fn write_atomic(p: &Path, bytes: &[u8], create_only: bool) -> Result<()> {
     let old = fs::metadata(p).ok();
     if old.is_some() && create_only {
         bail!("{} already exists", p.display());
