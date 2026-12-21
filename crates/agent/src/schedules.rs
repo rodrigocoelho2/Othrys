@@ -346,6 +346,19 @@ fn tail_file(p: &Path, lines: usize) -> Vec<String> {
 /// Linha que parece um erro ("0 errors" e afins não contam).
 pub fn looks_failed(line: &str) -> bool {
     let l = line.to_lowercase();
+    // "Update session completed failed=0" e afins.
+    if let Some(i) = l.find("failed=") {
+        if l[i + 7..].chars().next().is_some_and(|c| c.is_ascii_digit() && c != '0') {
+            return true;
+        }
+    }
+    // Logs com nível (logfmt `level=warn`, JSON `"level":"info"`): só contam erros a sério.
+    for key in ["level=", "\"level\":\"", "lvl="] {
+        if let Some(i) = l.find(key) {
+            let lvl: String = l[i + key.len()..].trim_start_matches('"').chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+            return matches!(lvl.as_str(), "error" | "err" | "fatal" | "panic" | "crit" | "critical");
+        }
+    }
     if ["0 errors", "no errors", "errors: 0", "0 failed", "failed: 0", "error=0", "without error"].iter().any(|x| l.contains(x)) {
         return false;
     }
@@ -480,9 +493,12 @@ fn redirect_path(cmd: &str) -> Option<String> {
 }
 
 /// Quando cada comando do cron correu pela última vez (journal; se não houver, o syslog).
-async fn cron_runs() -> (HashMap<String, i64>, bool) {
+/// Devolve também a hora da linha CRON mais antiga que se leu: antes disso não se sabe nada
+/// (o journal do UGOS, por exemplo, guarda poucas horas).
+async fn cron_runs() -> (HashMap<String, i64>, Option<i64>) {
     let mut runs: HashMap<String, i64> = HashMap::new();
     let mut seen = false;
+    let mut oldest: Option<i64> = None;
     let script = "journalctl --since '8 days ago' -t CRON -t cron -t crond -o json --output-fields=MESSAGE --no-pager -q 2>/dev/null";
     if let Ok(out) = host_sh(script).await {
         for line in out.lines() {
@@ -493,6 +509,9 @@ async fn cron_runs() -> (HashMap<String, i64>, bool) {
                 _ => continue,
             };
             let ts = v["__REALTIME_TIMESTAMP"].as_str().and_then(|s| s.parse::<i64>().ok()).map(|us| us / 1_000_000);
+            if let Some(ts) = ts.filter(|_| msg.contains("CMD (") || msg.contains("pam_unix") || msg.contains("session")) {
+                oldest = Some(oldest.map_or(ts, |o: i64| o.min(ts)));
+            }
             if let (Some(cmd), Some(ts)) = (cron_cmd(&msg), ts) {
                 seen = true;
                 let e = runs.entry(squash(cmd)).or_insert(ts);
@@ -508,12 +527,13 @@ async fn cron_runs() -> (HashMap<String, i64>, bool) {
                 let Some(cmd) = cron_cmd(&line[i..]) else { continue };
                 let Some(ts) = syslog_time(&line) else { continue };
                 seen = true;
+                oldest = Some(oldest.map_or(ts, |o: i64| o.min(ts)));
                 let e = runs.entry(squash(cmd)).or_insert(ts);
                 *e = (*e).max(ts);
             }
         }
     }
-    (runs, seen)
+    (runs, if seen { oldest } else { None })
 }
 
 /// O comando de uma linha `(root) CMD (comando)`.
@@ -600,8 +620,8 @@ async fn cron_jobs(tz: &TimeZone, now: Timestamp, notes: &mut Vec<String>) -> Ve
     if entries.is_empty() {
         return vec![];
     }
-    let (runs, have_log) = cron_runs().await;
-    if !have_log {
+    let (runs, history_from) = cron_runs().await;
+    if history_from.is_none() {
         notes.push("cron: no run history (journal and syslog have no CRON lines), so the last run is unknown".into());
     }
     let per_file: HashMap<String, usize> = entries.iter().fold(HashMap::new(), |mut m, e| {
@@ -625,14 +645,19 @@ async fn cron_jobs(tz: &TimeZone, now: Timestamp, notes: &mut Vec<String>) -> Ve
         let file_name = e.file.rsplit('/').next().unwrap_or(&e.file).to_string();
         let name = if e.file.starts_with("/etc/cron.d/") && per_file.get(&e.file) == Some(&1) { file_name } else { command_name(&e.command) };
         let now_s = now.as_second();
-        let missed = have_log && prev.is_some_and(|p| p <= now_s - 600 && p >= now_s - 7 * 86400 && last.is_none_or(|l| l < p - 120));
+        // O log que a tarefa escreve foi mexido depois da hora prevista: correu.
+        let wrote_since_prev = prev.is_some_and(|p| last_output.is_some_and(|o| o >= p - 60));
+        // Só é "missed" se o histórico do cron cobre essa hora e não há sinal de ter corrido.
+        let covered = |p: i64| history_from.is_some_and(|from| from <= p - 60);
+        let missed = !wrote_since_prev
+            && prev.is_some_and(|p| p <= now_s - 600 && p >= now_s - 7 * 86400 && covered(p) && last.is_none_or(|l| l < p - 120));
         let (status, detail) = if cron.is_none() {
             ("unknown", Some("could not read the schedule".to_string()))
         } else if missed {
             ("missed", prev.map(|p| format!("was due at {}", Timestamp::from_second(p).map(|t| t.to_zoned(tz.clone()).strftime("%a %d %b %H:%M").to_string()).unwrap_or_default())))
         } else if log_tail.iter().any(|l| looks_failed(l)) {
             ("warning", Some("the log mentions an error".to_string()))
-        } else if last.is_some() {
+        } else if last.is_some() || wrote_since_prev {
             ("ran", None)
         } else {
             ("unknown", None)
@@ -1116,6 +1141,10 @@ mod tests {
         assert!(!looks_failed("done, 0 errors"));
         assert!(!looks_failed("Session done Failed=0 Scanned=19 Updated=0"));
         assert!(!looks_failed("terror movies"));
+        assert!(!looks_failed("time=2026-12-21T04:00:00Z level=warn msg=\"Failed to retrieve image info\" container=othrys-agent"));
+        assert!(!looks_failed("level=info msg=\"Update session completed\" failed=0 notify=no scanned=13"));
+        assert!(looks_failed("level=info msg=\"Update session completed\" failed=2 notify=no"));
+        assert!(looks_failed("{\"level\":\"error\",\"msg\":\"x\"}"));
     }
 
     #[test]

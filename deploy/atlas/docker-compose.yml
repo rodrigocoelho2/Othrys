@@ -59,4 +59,6 @@ services:
       # Pastas de ATLAS_FILE_ROOTS (explorador de ficheiros)
       - /opt/docker:/opt/docker
     depends_on: [othrys-hub]
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"   # imagem local
     mem_limit: 128m
