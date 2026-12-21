@@ -203,9 +203,10 @@ async fn node(app: &App, http: &reqwest::Client, n: &Value) -> PxNode {
             backups: s["content"].as_str().is_some_and(|c| c.split(',').any(|x| x == "backup")),
         });
     }
-    // O backup mais recente de cada guest, em todos os storages com backups.
+    // O backup mais recente de cada guest, em todos os storages com backups. Ler um storage de
+    // rede (CIFS/NFS no NAS) é lento e pesa ao NAS: guarda-se a lista 10 minutos.
     for s in node.storages.clone().iter().filter(|s| s.backups && s.active) {
-        let Ok(list) = get(app, http, &format!("/nodes/{name}/storage/{}/content?content=backup", s.name)).await else { continue };
+        let Some(list) = backup_content(app, &name, &s.name) else { continue };
         for b in list.as_array().cloned().unwrap_or_default() {
             let vmid = u(&b["vmid"]);
             let ts = u(&b["ctime"]) as i64;
@@ -236,6 +237,57 @@ async fn node(app: &App, http: &reqwest::Client, n: &Value) -> PxNode {
         });
     }
     node
+}
+
+/// Por storage: (quando se leu, a lista) e se há uma leitura a decorrer.
+#[derive(Default)]
+struct ContentCache {
+    lists: std::collections::HashMap<String, (std::time::Instant, Value)>,
+    busy: std::collections::HashSet<String>,
+}
+
+fn content_cache() -> &'static std::sync::Mutex<ContentCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<ContentCache>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Backups de um storage. Listar um CIFS/NFS pode levar dezenas de segundos e pesa ao NAS, por
+/// isso lê-se em segundo plano de 10 em 10 minutos e o painel usa a última lista boa.
+fn backup_content(app: &App, node: &str, storage: &str) -> Option<Value> {
+    let key = format!("{node}/{storage}");
+    let mut c = content_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let cached = c.lists.get(&key).cloned();
+    let stale = cached.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(600));
+    if stale && !c.busy.contains(&key) {
+        if let Some(px) = app.cfg.proxmox.as_ref() {
+            c.busy.insert(key.clone());
+            let url = format!("{}/api2/json/nodes/{node}/storage/{storage}/content?content=backup", px.url);
+            let token = px.token.clone();
+            let insecure = px.insecure;
+            let (node, storage) = (node.to_string(), storage.to_string());
+            tokio::spawn(async move {
+                let http = reqwest::Client::builder().timeout(Duration::from_secs(90)).danger_accept_invalid_certs(insecure).build();
+                let result: Result<Value, String> = async {
+                    let r = http.map_err(|e| e.to_string())?.get(&url).header("Authorization", format!("PVEAPIToken={token}")).send().await.map_err(|e| e.to_string())?;
+                    if !r.status().is_success() {
+                        return Err(format!("HTTP {}", r.status()));
+                    }
+                    let v: Value = r.json().await.map_err(|e| e.to_string())?;
+                    Ok(v["data"].clone())
+                }
+                .await;
+                let mut c = content_cache().lock().unwrap_or_else(|e| e.into_inner());
+                c.busy.remove(&key);
+                match result {
+                    Ok(v) => {
+                        c.lists.insert(key, (std::time::Instant::now(), v));
+                    }
+                    Err(e) => warn!(%node, %storage, "could not list the backups: {e}"),
+                }
+            });
+        }
+    }
+    cached.map(|(_, v)| v)
 }
 
 async fn poll(app: &App, http: &reqwest::Client) -> ProxmoxView {
