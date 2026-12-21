@@ -5,6 +5,7 @@
 mod docker;
 mod files;
 mod health;
+mod schedules;
 mod metrics;
 mod stacks;
 mod term;
@@ -32,6 +33,10 @@ struct Config {
     stacks: bool,
     backup_checks: Vec<health::Check>,
     smart: bool,
+    /// Serviços do systemd que o quadro de serviços segue (OTHRYS_HOST_SERVICES; por omissão tailscaled).
+    host_services: Vec<String>,
+    /// Ler as tarefas agendadas (OTHRYS_SCHEDULES, por omissão ligado).
+    schedules: bool,
 }
 
 impl Config {
@@ -58,6 +63,13 @@ impl Config {
             stacks: get("OTHRYS_STACKS").map(|v| v != "false" && v != "0").unwrap_or(true),
             backup_checks: health::parse_checks(&get("OTHRYS_BACKUP_CHECKS").unwrap_or_default()),
             smart: get("OTHRYS_SMART").map(|v| v != "false" && v != "0").unwrap_or(true),
+            host_services: get("OTHRYS_HOST_SERVICES")
+                .unwrap_or_else(|| "tailscaled".into())
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && s != "none" && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.@".contains(c)))
+                .collect(),
+            schedules: get("OTHRYS_SCHEDULES").map(|v| v != "false" && v != "0").unwrap_or(true),
         })
     }
 }
@@ -189,6 +201,58 @@ async fn run_session(cfg: &Config, docker: &Option<docker::Docker>) -> Result<()
         })
     };
 
+    // Tarefas agendadas (de 5 em 5 minutos ou quando o hub pede).
+    let (sched_tx, mut sched_rx) = mpsc::channel::<()>(2);
+    let sched_task = {
+        let tx = tx.clone();
+        let docker = docker.clone();
+        let on = cfg.schedules;
+        tokio::spawn(async move {
+            if !on {
+                return;
+            }
+            // Deixa o resto arrancar primeiro.
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let mut tick = tokio::time::interval(Duration::from_secs(300));
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => {}
+                    Some(()) = sched_rx.recv() => {}
+                }
+                let s = schedules::collect(docker.clone()).await;
+                if tx.send(AgentMsg::Schedules(s)).await.is_err() {
+                    break;
+                }
+            }
+        })
+    };
+
+    // Serviços do sistema (ex.: tailscaled) para o quadro de serviços.
+    let units_task = {
+        let tx = tx.clone();
+        let units = cfg.host_services.clone();
+        tokio::spawn(async move {
+            if units.is_empty() {
+                return;
+            }
+            let mut tick = tokio::time::interval(Duration::from_secs(30));
+            let mut last: Option<Vec<othrys_protocol::HostService>> = None;
+            let mut sent_at = std::time::Instant::now();
+            loop {
+                tick.tick().await;
+                let services = schedules::host_services(&units).await;
+                // Só manda quando muda (ou de 5 em 5 minutos).
+                if last.as_ref() != Some(&services) || sent_at.elapsed() > Duration::from_secs(300) {
+                    sent_at = std::time::Instant::now();
+                    last = Some(services.clone());
+                    if tx.send(AgentMsg::HostServices { services }).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        })
+    };
+
     // Escreve no WebSocket tudo o que as tarefas produzem.
     let writer = tokio::spawn(async move {
         while let Some(msg) = rx.recv().await {
@@ -244,6 +308,9 @@ async fn run_session(cfg: &Config, docker: &Option<docker::Docker>) -> Result<()
             HubMsg::RefreshHealth => {
                 let _ = health_tx.try_send(());
             }
+            HubMsg::RefreshSchedules => {
+                let _ = sched_tx.try_send(());
+            }
             HubMsg::Stack { request_id, op } => {
                 let tx = tx.clone();
                 let docker = docker.clone();
@@ -294,6 +361,8 @@ async fn run_session(cfg: &Config, docker: &Option<docker::Docker>) -> Result<()
     metrics_task.abort();
     containers_task.abort();
     health_task.abort();
+    sched_task.abort();
+    units_task.abort();
     writer.abort();
     result
 }

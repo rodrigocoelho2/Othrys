@@ -1,5 +1,5 @@
 //! Problemas a mostrar no topo (e no Activity quando aparecem ou passam): nós offline, discos
-//! cheios ou com SMART a piorar, backups atrasados ou falhados.
+//! cheios ou com SMART a piorar, backups atrasados ou falhados, tarefas agendadas falhadas.
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
@@ -42,6 +42,15 @@ async fn compute(app: &App) -> Vec<Issue> {
                 if d.total > 0 && d.used as f64 / d.total as f64 > 0.9 {
                     push(format!("full:{name}:{}", d.path), "warn", Some(name), format!("{} on {name} is {:.0}% full", d.path, d.used as f64 / d.total as f64 * 100.0), &page);
                 }
+            }
+            // Tarefas agendadas que falharam ou não correram.
+            for j in n.schedules.iter().flat_map(|s| s.jobs.iter()).filter(|j| j.enabled) {
+                let what = match j.status.as_str() {
+                    "failed" => format!("Scheduled job \"{}\" on {name} failed{}", j.name, j.detail.as_ref().map(|d| format!(" ({d})")).unwrap_or_default()),
+                    "missed" if !j.system => format!("Scheduled job \"{}\" on {name} did not run{}", j.name, j.detail.as_ref().map(|d| format!(" ({d})")).unwrap_or_default()),
+                    _ => continue,
+                };
+                push(format!("sched:{name}:{}", j.id), "warn", Some(name), what, "/schedules");
             }
             let Some(h) = &n.health else { continue };
             for d in &h.disks {

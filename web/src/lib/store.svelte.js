@@ -13,6 +13,8 @@ export const app = $state({
 	activity: [],
 	proxmox: { configured: false, nodes: [] },
 	issues: [],
+	/** /api/schedules, loaded when the Schedules page opens. */
+	schedules: null,
 	query: ''
 });
 
@@ -59,6 +61,8 @@ function listen() {
 	source.addEventListener('services', (e) => (app.services = JSON.parse(e.data)));
 	source.addEventListener('proxmox', (e) => (app.proxmox = JSON.parse(e.data)));
 	source.addEventListener('issues', (e) => (app.issues = JSON.parse(e.data)));
+	// Only refetch when the Schedules page has been opened.
+	source.addEventListener('schedules', () => app.schedules && loadSchedules());
 	source.addEventListener('activity', (e) => {
 		app.activity = [JSON.parse(e.data), ...app.activity].slice(0, 50);
 	});
@@ -168,6 +172,16 @@ export async function saveStack(node, project, file, data) {
 			body: JSON.stringify({ file, data })
 		})
 	);
+}
+
+export async function loadSchedules() {
+	const r = await fetch('/api/schedules');
+	if (r.ok) app.schedules = await r.json();
+	return app.schedules;
+}
+
+export async function refreshSchedules(node) {
+	return bodyOrThrow(await fetch(`/api/nodes/${encodeURIComponent(node)}/schedules/refresh`, { method: 'POST', headers: { 'X-Othrys': '1' } }));
 }
 
 export async function refreshHealth(node) {

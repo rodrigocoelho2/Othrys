@@ -29,6 +29,15 @@ export function ago(ts) {
 	return date(ts);
 }
 
+/** Time until a moment: "in 5 min", "in 3 h", then the day and time. */
+export function until(ts) {
+	const s = Math.floor(ts - Date.now() / 1000);
+	if (s < 60) return 'now';
+	if (s < 3600) return `in ${Math.round(s / 60)} min`;
+	if (s < 12 * 3600) return `in ${Math.round(s / 3600)} h`;
+	return new Date(ts * 1000).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
 export function date(ts) {
 	return new Date(ts * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }

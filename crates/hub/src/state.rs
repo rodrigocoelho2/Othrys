@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use othrys_protocol::{AgentMsg, Container, Health, HubMsg, Metrics, NodeInfo};
+use othrys_protocol::{AgentMsg, Container, Health, HostService, HubMsg, Metrics, NodeInfo, Schedules};
 use serde::Serialize;
 use tokio::sync::{broadcast, mpsc, oneshot, RwLock};
 use tracing::warn;
@@ -30,6 +30,11 @@ pub struct NodeState {
     pub conn_id: u64,
     pub last_db_write: i64,
     pub health: Option<Health>,
+    /// Tarefas agendadas (fora do NodeView: são grandes e mudam pouco; ver /api/schedules).
+    pub schedules: Option<Schedules>,
+    /// Serviços do systemd que o quadro de serviços segue (ex.: tailscaled).
+    pub host_services: Vec<HostService>,
+    pub host_services_known: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -41,6 +46,7 @@ pub struct NodeView {
     pub metrics: Option<Metrics>,
     pub containers: Vec<Container>,
     pub health: Option<Health>,
+    pub host_services: Vec<HostService>,
 }
 
 #[derive(Clone, Serialize)]
@@ -51,6 +57,8 @@ pub enum Event {
     Activity(Activity),
     Proxmox(ProxmoxView),
     Issues(Vec<Issue>),
+    /// As tarefas agendadas de um nó mudaram (a UI volta a pedir /api/schedules).
+    Schedules(String),
 }
 
 pub struct App {
@@ -112,6 +120,7 @@ impl App {
             metrics: n.metrics.clone(),
             containers: n.containers.clone(),
             health: n.health.clone(),
+            host_services: n.host_services.clone(),
         }
     }
 

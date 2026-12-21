@@ -52,6 +52,8 @@ pub fn router() -> Router<Arc<App>> {
         .route("/nodes/{node}/stacks/{project}", get(stack_read).put(stack_write).layer(DefaultBodyLimit::max(2 * 1024 * 1024)))
         .route("/nodes/{node}/stacks/{project}/run", get(stack_run))
         .route("/nodes/{node}/health/refresh", post(health_refresh))
+        .route("/schedules", get(schedules))
+        .route("/nodes/{node}/schedules/refresh", post(schedules_refresh))
         .route("/proxmox", get(crate::proxmox::view))
         .route("/proxmox/{node}/{kind}/{vmid}/{action}", post(crate::proxmox::action))
         .route("/icons/custom/{name}", axum::routing::put(crate::icons::upload).layer(DefaultBodyLimit::max(600 * 1024)))
@@ -192,6 +194,7 @@ async fn events(
             Event::Activity(_) => "activity",
             Event::Proxmox(_) => "proxmox",
             Event::Issues(_) => "issues",
+            Event::Schedules(_) => "schedules",
         };
         let data = match e {
             Event::Node(n) => serde_json::to_string(&n),
@@ -199,6 +202,7 @@ async fn events(
             Event::Activity(a) => serde_json::to_string(&a),
             Event::Proxmox(p) => serde_json::to_string(&p),
             Event::Issues(i) => serde_json::to_string(&i),
+            Event::Schedules(n) => serde_json::to_string(&n),
         }
         .ok()?;
         Some(Ok(SseEvent::default().event(name).data(data)))
@@ -584,6 +588,55 @@ async fn stack_run(
         app.terms.lock().unwrap_or_else(|e| e.into_inner()).remove(&session);
         let _ = tx.send(HubMsg::TermClose { session }).await;
     })
+}
+
+/// Tarefas agendadas de todos os nós, mais os jobs de backup do Proxmox.
+async fn schedules(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(code) = require_view(&app, &headers) {
+        return code.into_response();
+    }
+    let nodes: Vec<_> = app
+        .nodes
+        .read()
+        .await
+        .iter()
+        .map(|(name, n)| {
+            json!({
+                "node": name,
+                "connected": n.connected,
+                // Agentes antigos (protocolo < 4) não leem tarefas agendadas.
+                "supported": n.info.as_ref().is_none_or(|i| i.protocol >= 4),
+                "schedules": n.schedules,
+            })
+        })
+        .collect();
+    let px = app.proxmox.read().await;
+    Json(json!({
+        "nodes": nodes,
+        "proxmox": { "configured": px.configured, "ok": px.ok, "error": px.error, "jobs": px.backup_jobs },
+    }))
+    .into_response()
+}
+
+async fn schedules_refresh(State(app): State<Arc<App>>, headers: HeaderMap, Path(node): Path<String>) -> Response {
+    if let Err(e) = require_admin(&app, &headers) {
+        return e.into_response();
+    }
+    let tx = {
+        let nodes = app.nodes.read().await;
+        match nodes.get(&node) {
+            None => return (StatusCode::NOT_FOUND, "unknown node").into_response(),
+            Some(n) if n.info.as_ref().is_some_and(|i| i.protocol < 4) => {
+                return (StatusCode::CONFLICT, "this node's agent is too old: update it").into_response()
+            }
+            Some(n) => n.tx.clone(),
+        }
+    };
+    app.proxmox_changed.notify_one();
+    match tx {
+        Some(tx) if tx.send(HubMsg::RefreshSchedules).await.is_ok() => Json(json!({ "ok": true })).into_response(),
+        _ => (StatusCode::SERVICE_UNAVAILABLE, "node is offline").into_response(),
+    }
 }
 
 async fn health_refresh(State(app): State<Arc<App>>, headers: HeaderMap, Path(node): Path<String>) -> Response {

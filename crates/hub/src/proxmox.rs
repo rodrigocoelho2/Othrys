@@ -27,6 +27,29 @@ pub struct ProxmoxView {
     pub updated: i64,
     pub version: Option<String>,
     pub nodes: Vec<PxNode>,
+    /// Jobs de backup agendados (Datacenter → Backup), com a última execução.
+    pub backup_jobs: Vec<PxBackupJob>,
+    /// Porque não há jobs (ex.: o token não tem Sys.Audit em /).
+    pub backup_jobs_error: Option<String>,
+}
+
+#[derive(Serialize, Clone, Default)]
+pub struct PxBackupJob {
+    pub id: String,
+    pub schedule: String,
+    pub enabled: bool,
+    pub storage: String,
+    /// "all" ou a lista de VMIDs
+    pub guests: String,
+    pub node: Option<String>,
+    pub mode: Option<String>,
+    pub comment: Option<String>,
+    pub next_run: Option<i64>,
+    pub last_run: Option<i64>,
+    pub last_end: Option<i64>,
+    /// ok, failed, running, never
+    pub status: String,
+    pub detail: Option<String>,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -226,10 +249,54 @@ async fn poll(app: &App, http: &reqwest::Client) -> ProxmoxView {
             }
             v.nodes.sort_by(|a, b| a.name.cmp(&b.name));
             v.ok = true;
+            match get(app, http, "/cluster/backup").await {
+                Ok(jobs) => v.backup_jobs = backup_jobs(&jobs, &v.nodes),
+                Err(e) => v.backup_jobs_error = Some(if e.contains("403") { "the API token may not read backup jobs (it needs Sys.Audit on /)".into() } else { e }),
+            }
         }
         Err(e) => v.error = Some(e),
     }
     v
+}
+
+/// Jobs de /cluster/backup; a última execução é a tarefa vzdump mais recente dos nós que o job cobre.
+fn backup_jobs(list: &Value, nodes: &[PxNode]) -> Vec<PxBackupJob> {
+    let mut out = Vec::new();
+    for j in list.as_array().cloned().unwrap_or_default() {
+        let node = j["node"].as_str().map(str::to_string);
+        let guests = if u(&j["all"]) == 1 { "all".to_string() } else { j["vmid"].as_str().unwrap_or("").to_string() };
+        let ids: Vec<&str> = guests.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+        let last = nodes
+            .iter()
+            .filter(|n| node.as_ref().is_none_or(|x| x == &n.name))
+            .flat_map(|n| n.backup_tasks.iter())
+            // Uma tarefa "de todos" não tem VMID; uma de um guest só conta se o job o incluir.
+            .filter(|t| guests == "all" || t.vmid.as_deref().is_none_or(|v| ids.contains(&v)))
+            .max_by_key(|t| t.start);
+        let (status, detail) = match last {
+            None => ("never", None),
+            Some(t) if t.end.is_none() || t.status == "running" => ("running", None),
+            Some(t) if t.status == "OK" => ("ok", None),
+            Some(t) if t.status.starts_with("WARNINGS") => ("warning", Some(t.status.clone())),
+            Some(t) => ("failed", Some(t.status.clone())),
+        };
+        out.push(PxBackupJob {
+            id: j["id"].as_str().unwrap_or("").to_string(),
+            schedule: j["schedule"].as_str().or(j["starttime"].as_str()).unwrap_or("").to_string(),
+            enabled: j["enabled"].as_u64().or_else(|| j["enabled"].as_str().and_then(|s| s.parse().ok())).unwrap_or(1) == 1,
+            storage: j["storage"].as_str().unwrap_or("").to_string(),
+            guests,
+            node,
+            mode: j["mode"].as_str().map(str::to_string),
+            comment: j["comment"].as_str().map(str::to_string).filter(|c| !c.is_empty()),
+            next_run: j["next-run"].as_i64(),
+            last_run: last.map(|t| t.start),
+            last_end: last.and_then(|t| t.end),
+            status: status.into(),
+            detail,
+        });
+    }
+    out
 }
 
 pub async fn run(app: Arc<App>) {

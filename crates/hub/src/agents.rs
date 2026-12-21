@@ -67,6 +67,7 @@ async fn handle(app: Arc<App>, node: String, mut socket: WebSocket) {
         n.tx = Some(tx);
         n.conn_id = conn_id;
         n.containers_known = false;
+        n.host_services_known = false;
         app.emit(Event::Node(App::view(&node, n)));
     }
     info!(%node, "agent connected");
@@ -147,6 +148,25 @@ async fn on_message(app: &Arc<App>, node: &str, msg: AgentMsg) {
             drop(nodes);
             for (kind, text) in changes {
                 app.log(Some(node), kind, &text, None);
+            }
+        }
+        AgentMsg::Schedules(s) => {
+            let mut nodes = app.nodes.write().await;
+            let Some(n) = nodes.get_mut(node) else { return };
+            n.schedules = Some(s);
+            drop(nodes);
+            app.emit(Event::Schedules(node.to_string()));
+        }
+        AgentMsg::HostServices { services } => {
+            let mut nodes = app.nodes.write().await;
+            let Some(n) = nodes.get_mut(node) else { return };
+            let changed = n.host_services != services || !n.host_services_known;
+            n.host_services = services;
+            n.host_services_known = true;
+            app.emit(Event::Node(App::view(node, n)));
+            drop(nodes);
+            if changed {
+                app.services_changed.notify_one();
             }
         }
         AgentMsg::Health(h) => {

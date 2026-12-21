@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// Versão do protocolo. O hub recusa agentes com uma versão diferente.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Maior ficheiro que se lê ou escreve de uma vez (o conteúdo vai em base64 na mensagem).
 pub const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
@@ -27,6 +27,10 @@ pub enum AgentMsg {
     StackResult { request_id: String, result: Result<StackReply, String> },
     /// Saúde dos discos (SMART) e dos backups vigiados; enviado no arranque e de 6 em 6 horas.
     Health(Health),
+    /// Tarefas agendadas do nó (cron, timers do systemd, contentores com agenda); de 5 em 5 minutos.
+    Schedules(Schedules),
+    /// Estado dos serviços do sistema escolhidos (OTHRYS_HOST_SERVICES, ex.: tailscaled); de 30 em 30 s.
+    HostServices { services: Vec<HostService> },
 }
 
 /// Mensagens enviadas pelo hub ao agente.
@@ -50,6 +54,8 @@ pub enum HubMsg {
     StackRun { session: String, project: String, action: StackAction },
     /// Ler já a saúde dos discos e backups (botão "Check now").
     RefreshHealth,
+    /// Ler já as tarefas agendadas (botão "Check now"). Só para agentes v4+.
+    RefreshSchedules,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,6 +127,57 @@ impl StackAction {
             Self::Down => "down",
         }
     }
+}
+
+/// Um serviço do systemd do nó (para apps que não correm em contentores, como o tailscaled).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct HostService {
+    /// Sem ".service", ex.: tailscaled
+    pub name: String,
+    /// active, inactive, failed, activating…
+    pub active: String,
+    pub sub: String,
+    pub description: Option<String>,
+    pub since: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Schedules {
+    pub ts: i64,
+    /// Fuso horário do nó (ex.: Europe/Lisbon), usado para as próximas execuções do cron.
+    pub timezone: Option<String>,
+    pub jobs: Vec<ScheduledJob>,
+    /// O que não se conseguiu ler (ex.: journal sem acesso).
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ScheduledJob {
+    /// Estável entre leituras (tipo + origem + linha), para a UI e os avisos.
+    pub id: String,
+    /// cron, timer, container ou proxmox
+    pub kind: String,
+    pub name: String,
+    /// A expressão tal como está escrita (cron, OnCalendar, "every 30m"…).
+    pub schedule: String,
+    /// Em palavras, quando se consegue (ex.: "daily at 04:00").
+    pub human: Option<String>,
+    pub command: Option<String>,
+    pub user: Option<String>,
+    /// Ficheiro, unidade ou contentor de onde vem.
+    pub source: String,
+    /// Tarefa do sistema operativo (logrotate, apt, e2scrub…): a UI mostra-as à parte.
+    pub system: bool,
+    pub enabled: bool,
+    pub last_run: Option<i64>,
+    pub next_run: Option<i64>,
+    /// ok, failed, warning, missed, ran, running, never ou unknown
+    pub status: String,
+    pub detail: Option<String>,
+    /// Última linha de saída que se viu (log redirecionado ou logs do contentor).
+    pub last_output: Option<i64>,
+    pub log_path: Option<String>,
+    pub log_tail: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

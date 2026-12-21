@@ -42,7 +42,7 @@
 			<label class:on={f.kind === 'service'}><input type="radio" bind:group={f.kind} value="service" />Service</label>
 			<label class:on={f.kind === 'link'}><input type="radio" bind:group={f.kind} value="link" />Link</label>
 		</div>
-		<span class="dim" style="font-size: 12px">{f.container ? `Follows the ${f.container} containers` : f.kind === 'service' ? 'Checked every 30 s' : 'Just a shortcut, never checked'}</span>
+		<span class="dim" style="font-size: 12px">{f.container?.startsWith('systemd:') ? `Follows the ${f.container.slice(8)} system service` : f.container ? `Follows the ${f.container} containers` : f.kind === 'service' ? 'Checked every 30 s' : 'Just a shortcut, never checked'}</span>
 	</div>
 	<div class="grid">
 		<label>Name<input required maxlength="100" bind:value={f.name} placeholder="Jellyfin" /></label>

@@ -274,6 +274,9 @@ fn sync_apps(app: &App, nodes: &std::collections::BTreeMap<String, crate::state:
     // Cartões que ficaram de contentores de passagem e já não existem: apagar.
     stored.retain(|s| {
         let Some(key) = s.container.as_deref() else { return true };
+        if key.starts_with("systemd:") {
+            return true;
+        }
         let gone = !all.iter().any(|g| g.key == key && s.node.as_ref().is_none_or(|n| n == &g.node));
         let junk = transient(key, Some("")) || (random_docker_name(key) && s.url.is_empty() && s.group.as_deref() == Some("other"));
         if gone && junk {
@@ -342,6 +345,51 @@ fn sync_apps(app: &App, nodes: &std::collections::BTreeMap<String, crate::state:
             info!(app = %g.key, node = %g.node, "new app on the services board");
         }
     }
+    // Serviços do sistema (ex.: o tailscaled instalado no nó, sem contentor): um cartão cada.
+    for (node, n) in nodes {
+        for u in n.host_services.iter().filter(|u| u.active == "active") {
+            let key = unit_key(&u.name);
+            if stored.iter().any(|s| s.container.as_deref() == Some(key.as_str()) && s.node.as_deref().is_none_or(|x| x == node)) {
+                continue;
+            }
+            let base = u.name.strip_suffix('d').filter(|b| catalog::lookup(b).is_some()).unwrap_or(&u.name);
+            let known = catalog::lookup(base);
+            let s = StoredService {
+                id: 0,
+                kind: "service".into(),
+                name: known.as_ref().map(|k| k.name.to_string()).unwrap_or_else(|| pretty_name(&u.name)),
+                url: String::new(),
+                node: Some(node.clone()),
+                group: Some(known.as_ref().map(|k| k.category.to_string()).unwrap_or_else(|| "system".into())),
+                icon: Some(icon_candidates(None, base)),
+                description: known.as_ref().and_then(|k| k.desc.map(str::to_string)).or_else(|| u.description.clone()),
+                check_url: None,
+                hidden: false,
+                container: Some(key.clone()),
+            };
+            if app.db.insert_service(&s).is_ok() {
+                info!(unit = %u.name, %node, "new system service on the services board");
+            }
+        }
+    }
+}
+
+/// Chave de um cartão que segue um serviço do systemd do nó.
+fn unit_key(name: &str) -> String {
+    format!("systemd:{name}")
+}
+
+/// Estado de um serviço do systemd, como o de um app.
+fn unit_state(n: &crate::state::NodeState, key: &str) -> &'static str {
+    let name = key.trim_start_matches("systemd:");
+    match n.host_services.iter().find(|u| u.name == name) {
+        None => "missing",
+        Some(u) => match u.active.as_str() {
+            "active" => "running",
+            "activating" | "reloading" | "deactivating" => "restarting",
+            _ => "stopped",
+        },
+    }
 }
 
 /// Lista para o quadro: o que está guardado no Othrys, com o estado de cada app.
@@ -360,6 +408,13 @@ pub async fn collect(app: &App) -> Vec<ServiceView> {
                 let node_ok = s.node.as_ref().map(|n| nodes.get(n).is_some_and(|x| x.connected && x.containers_known)).unwrap_or(true);
                 if !node_ok {
                     return "unknown";
+                }
+                if key.starts_with("systemd:") {
+                    let Some(n) = s.node.as_ref().and_then(|n| nodes.get(n)) else { return "missing" };
+                    if !n.host_services_known {
+                        return "unknown";
+                    }
+                    return unit_state(n, key);
                 }
                 match all.iter().find(|g| &g.key == key && s.node.as_ref().is_none_or(|n| n == &g.node)) {
                     Some(g) => group_state(&g.containers),
