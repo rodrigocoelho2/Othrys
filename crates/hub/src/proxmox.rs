@@ -222,7 +222,7 @@ async fn node(app: &App, http: &reqwest::Client, n: &Value) -> PxNode {
     }
     let tasks: Vec<Value> = tasks.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
     // Sem ficheiros listados mas com tarefas vzdump OK: o Proxmox esconde os ficheiros de backup a
-    // quem não tem VM.Backup no guest. Usa-se a última tarefa e explica-se o que falta.
+    // quem não tem Datastore.AllocateSpace no storage e VM.Backup no guest. Usa-se a última tarefa e explica-se o que falta.
     let any_listed = node.guests.iter().any(|g| g.backups > 0);
     for g in node.guests.iter_mut().filter(|g| g.backups == 0) {
         let ok = tasks
@@ -234,7 +234,7 @@ async fn node(app: &App, http: &reqwest::Client, n: &Value) -> PxNode {
             let ts = t["endtime"].as_i64().unwrap_or(u(&t["starttime"]) as i64);
             g.last_backup = Some(PxBackup { ts, size: 0, storage: String::new() });
             if !any_listed {
-                g.backup_hint = Some("backups run, but the API token can't see the files: give it VM.Backup on /vms (role PVEVMUser)".into());
+                g.backup_hint = Some("backups run, but the API token can't list the files: it needs Datastore.AllocateSpace on the backup storage (role PVEDatastoreUser on /storage/<name>) and VM.Backup on /vms (role PVEVMUser)".into());
             }
         }
     }
