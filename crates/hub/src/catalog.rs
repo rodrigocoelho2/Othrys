@@ -37,6 +37,7 @@ pub fn lookup(key: &str) -> Option<Known> {
         "holo" => k("Holo", "TCG stock", "apps"),
         "dexo" | "livingdex" | "living-dex" => k("Dexo", "Living Dex", "apps"),
         "hearthstack" => k("Hearthstack", "Hearthstack site", "apps"),
+        "camada" => k("Camada", "3D printing", "apps"),
         "othrys" => k("Othrys", "Homelab control", "apps"),
         // Media
         "jellyfin" => k("Jellyfin", "Movies & shows", "media"),
