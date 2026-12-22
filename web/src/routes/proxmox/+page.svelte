@@ -75,7 +75,7 @@
 							{g.cpus} vCPU · {bytes(g.maxmem)}{#if running} · {pct(g.cpu * 100)} CPU · {bytes(g.mem)} used · up {uptime(g.uptime)}{/if}
 						</div>
 						<div class="sm" class:warn={late(g)} class:dim={!late(g)}>
-							{#if g.last_backup}Last backup {ago(g.last_backup.ts)} · {bytes(g.last_backup.size)} · {g.last_backup.storage}{:else}No backups{/if}
+							{#if g.last_backup}Last backup {ago(g.last_backup.ts)}{#if g.last_backup.size} · {bytes(g.last_backup.size)}{/if}{#if g.last_backup.storage} · {g.last_backup.storage}{/if}{:else}No backups{/if}{#if g.backup_hint}<br /><span class="warn">{g.backup_hint}</span>{/if}
 						</div>
 					</div>
 					<div class="acts">

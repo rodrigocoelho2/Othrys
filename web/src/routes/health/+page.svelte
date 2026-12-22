@@ -136,7 +136,7 @@
 				<div class="row">
 					<div class="main">
 						<div>{g.name || g.vmid} <span class="dim">· {g.kind === 'lxc' ? 'LXC' : 'VM'} {g.vmid} on {g.host}</span></div>
-						<div class="facts">{#if g.last_backup}<span class:warn={late}>last {ago(g.last_backup.ts)} · {bytes(g.last_backup.size)} · {g.last_backup.storage}</span>{:else}<span>no backups found</span>{/if}</div>
+						<div class="facts">{#if g.last_backup}<span class:warn={late}>last {ago(g.last_backup.ts)}{#if g.last_backup.size} · {bytes(g.last_backup.size)}{/if}{#if g.last_backup.storage} · {g.last_backup.storage}{/if}</span>{:else}<span>no backups found</span>{/if}{#if g.backup_hint}<span class="warn">{g.backup_hint}</span>{/if}</div>
 					</div>
 					<span class="pill {!g.last_backup ? 'unk' : late ? 'warn' : 'ok'}">{!g.last_backup ? 'NONE' : late ? 'LATE' : 'OK'}</span>
 				</div>

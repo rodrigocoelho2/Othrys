@@ -93,6 +93,8 @@ pub struct PxGuest {
     pub template: bool,
     pub last_backup: Option<PxBackup>,
     pub backups: usize,
+    /// Os backups correm mas os ficheiros não aparecem (falta uma permissão ao token).
+    pub backup_hint: Option<String>,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -218,6 +220,24 @@ async fn node(app: &App, http: &reqwest::Client, n: &Value) -> PxNode {
             }
         }
     }
+    let tasks: Vec<Value> = tasks.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    // Sem ficheiros listados mas com tarefas vzdump OK: o Proxmox esconde os ficheiros de backup a
+    // quem não tem VM.Backup no guest. Usa-se a última tarefa e explica-se o que falta.
+    let any_listed = node.guests.iter().any(|g| g.backups > 0);
+    for g in node.guests.iter_mut().filter(|g| g.backups == 0) {
+        let ok = tasks
+            .iter()
+            .filter(|t| t["status"] == "OK")
+            .filter(|t| t["id"].as_str().is_none_or(|id| id.is_empty() || u(&Value::String(id.to_string())) == g.vmid))
+            .max_by_key(|t| u(&t["starttime"]));
+        if let Some(t) = ok {
+            let ts = t["endtime"].as_i64().unwrap_or(u(&t["starttime"]) as i64);
+            g.last_backup = Some(PxBackup { ts, size: 0, storage: String::new() });
+            if !any_listed {
+                g.backup_hint = Some("backups run, but the API token can't see the files: give it VM.Backup on /vms (role PVEVMUser)".into());
+            }
+        }
+    }
     for d in disks.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default() {
         node.disks.push(PxDisk {
             device: d["devpath"].as_str().unwrap_or("").trim_start_matches("/dev/").to_string(),
@@ -228,7 +248,7 @@ async fn node(app: &App, http: &reqwest::Client, n: &Value) -> PxNode {
             wearout: d["wearout"].as_u64().or_else(|| d["wearout"].as_str().and_then(|s| s.parse().ok())),
         });
     }
-    for t in tasks.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default() {
+    for t in tasks {
         node.backup_tasks.push(PxTask {
             vmid: t["id"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
             start: u(&t["starttime"]) as i64,
