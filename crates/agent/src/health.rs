@@ -42,11 +42,40 @@ fn attr(v: &Value, id: u64) -> Option<u64> {
     v["ata_smart_attributes"]["table"].as_array()?.iter().find(|a| a["id"].as_u64() == Some(id))?["raw"]["value"].as_u64()
 }
 
+fn asleep(v: &Value) -> bool {
+    v["smartctl"]["messages"].as_array().is_some_and(|m| m.iter().any(|x| x["string"].as_str().is_some_and(|s| s.contains("STANDBY") || s.contains("SLEEP"))))
+}
+
 fn disk(name: &str, dtype: &str) -> DiskHealth {
-    match smartctl(&["-a", "-j", "-d", dtype, name]) {
+    // -n standby: um disco do NAS que esteja parado não é acordado só para ler o SMART.
+    let first = smartctl(&["-a", "-j", "-n", "standby", "-d", dtype, name]);
+    if let Ok(v) = &first {
+        if asleep(v) {
+            return DiskHealth { device: name.trim_start_matches("/dev/").to_string(), error: Some("asleep: not woken up just to read SMART".into()), ..Default::default() };
+        }
+    }
+    // Um disco SATA visto como "scsi" só responde a comandos SCSI: sem modelo, sem atributos SMART
+    // e sem PASSED. Nesse caso tenta-se outra vez como SATA (SAT), que é o que os NAS e PCs têm.
+    if dtype == "scsi" {
+        let weak = first.as_ref().map_or(true, |v| v["smart_status"]["passed"].is_null() && v["ata_smart_attributes"].is_null());
+        if weak {
+            if let Ok(v) = smartctl(&["-a", "-j", "-n", "standby", "-d", "sat", name]) {
+                if !v["model_name"].is_null() || !v["smart_status"]["passed"].is_null() {
+                    return parse(&v, name, "sat");
+                }
+            }
+        }
+    }
+    match first {
         Ok(v) => parse(&v, name, dtype),
         Err(e) => DiskHealth { device: name.trim_start_matches("/dev/").to_string(), error: Some(e), ..Default::default() },
     }
+}
+
+/// Disco virtual de uma VM (QEMU/VirtIO, VMware, Hyper-V): não tem SMART.
+fn is_virtual(v: &Value, model: &str) -> bool {
+    let m = format!("{} {} {}", model, v["scsi_vendor"].as_str().unwrap_or(""), v["scsi_product"].as_str().unwrap_or("")).to_lowercase();
+    ["qemu", "virtio", "vmware", "virtual disk", "msft", "vbox"].iter().any(|x| m.contains(x))
 }
 
 fn parse(v: &Value, name: &str, dtype: &str) -> DiskHealth {
@@ -56,9 +85,22 @@ fn parse(v: &Value, name: &str, dtype: &str) -> DiskHealth {
             d.error = err["string"].as_str().map(str::to_string);
         }
     }
-    d.model = v["model_name"].as_str().or(v["model_family"].as_str()).unwrap_or("").trim().to_string();
+    d.model = v["model_name"]
+        .as_str()
+        .or(v["scsi_model_name"].as_str())
+        .or(v["model_family"].as_str())
+        .map(str::to_string)
+        .or_else(|| {
+            let vendor = v["scsi_vendor"].as_str().unwrap_or("").trim();
+            let product = v["scsi_product"].as_str().unwrap_or("").trim();
+            (!product.is_empty()).then(|| format!("{vendor} {product}").trim().to_string())
+        })
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     d.serial = v["serial_number"].as_str().map(str::to_string);
     d.size_bytes = v["user_capacity"]["bytes"].as_u64().or(v["nvme_total_capacity"].as_u64()).unwrap_or(0);
+    d.virtual_disk = is_virtual(v, &d.model);
     let nvme = v["device"]["type"] == "nvme" || dtype == "nvme";
     d.kind = if nvme {
         "nvme".into()
@@ -68,7 +110,8 @@ fn parse(v: &Value, name: &str, dtype: &str) -> DiskHealth {
         "hdd".into()
     };
     d.passed = v["smart_status"]["passed"].as_bool();
-    d.temp_c = v["temperature"]["current"].as_f64().map(|t| t as f32);
+    // 0 °C quer dizer "não há sensor", não um disco gelado.
+    d.temp_c = v["temperature"]["current"].as_f64().filter(|t| *t > 0.0).map(|t| t as f32);
     d.power_on_hours = v["power_on_time"]["hours"].as_u64();
     if nvme {
         let log = &v["nvme_smart_health_information_log"];
@@ -91,7 +134,9 @@ fn parse(v: &Value, name: &str, dtype: &str) -> DiskHealth {
 }
 
 pub fn smart() -> (Vec<DiskHealth>, Option<String>) {
-    let scan = match smartctl(&["--scan", "-j"]) {
+    // --scan-open abre cada disco e diz o tipo certo (sat, nvme…); o --scan simples dá "scsi" a
+    // todos os /dev/sd*, e aí os discos SATA não mostram nada.
+    let scan = match smartctl(&["--scan-open", "-j"]).or_else(|_| smartctl(&["--scan", "-j"])) {
         Ok(v) => v,
         Err(e) => return (vec![], Some(e)),
     };
@@ -100,8 +145,8 @@ pub fn smart() -> (Vec<DiskHealth>, Option<String>) {
         .iter()
         .filter_map(|d| Some((d["name"].as_str()?.to_string(), d["type"].as_str().unwrap_or("auto").to_string())))
         .map(|(n, t)| disk(&n, &t))
-        // Discos virtuais (VM) não têm SMART: ficam de fora em vez de aparecerem como erro.
-        .filter(|d| !(d.passed.is_none() && d.power_on_hours.is_none() && d.model.to_lowercase().contains("qemu")))
+        // Discos virtuais (VM) não têm SMART: ficam de fora em vez de aparecerem como "unknown".
+        .filter(|d| !(d.passed.is_none() && d.power_on_hours.is_none() && d.virtual_disk))
         .collect();
     let note = if disks.is_empty() { Some("No disks with SMART here (a VM's virtual disks have none).".into()) } else { None };
     (disks, note)
@@ -174,6 +219,23 @@ mod tests {
             "nvme_smart_health_information_log":{"percentage_used":2,"media_errors":0}}"#).unwrap();
         let n = super::parse(&nvme, "/dev/nvme0", "nvme");
         assert_eq!((n.kind.as_str(), n.percent_used, n.media_errors, n.temp_c), ("nvme", Some(2), Some(0), Some(44.0)));
+    }
+
+    #[test]
+    fn reads_scsi_and_spots_virtual_disks() {
+        use super::parse;
+        use serde_json::Value;
+        let qemu: Value = serde_json::json!({"device": {"type": "scsi"}, "scsi_vendor": "QEMU", "scsi_product": "QEMU HARDDISK", "user_capacity": {"bytes": 137438953472u64}, "temperature": {"current": 0}});
+        let d = parse(&qemu, "/dev/sda", "scsi");
+        assert_eq!(d.model, "QEMU QEMU HARDDISK");
+        assert!(d.virtual_disk);
+        assert_eq!(d.temp_c, None);
+        let real: Value = serde_json::json!({"device": {"type": "sat"}, "model_name": "WDC WD10EFRX-68FYTN0", "rotation_rate": 5400, "smart_status": {"passed": true}, "temperature": {"current": 34}, "power_on_time": {"hours": 1200}});
+        let d = parse(&real, "/dev/sda", "sat");
+        assert_eq!(d.model, "WDC WD10EFRX-68FYTN0");
+        assert!(!d.virtual_disk);
+        assert_eq!(d.kind, "hdd");
+        assert_eq!(d.passed, Some(true));
     }
 
     #[test]

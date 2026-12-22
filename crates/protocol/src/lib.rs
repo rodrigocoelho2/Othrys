@@ -208,6 +208,9 @@ pub struct DiskHealth {
     /// Desgaste de SSD/NVMe, em %.
     pub percent_used: Option<u8>,
     pub error: Option<String>,
+    /// Disco virtual de uma VM (sem SMART; a saúde real vê-se no anfitrião).
+    #[serde(default)]
+    pub virtual_disk: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
