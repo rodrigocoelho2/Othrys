@@ -15,7 +15,17 @@
 	let notice = $state(null);
 	let confirmDel = $state(null);
 	let menu = $state(null); // id of the card whose menu is open
-	let showOff = $state(false);
+	// What is installed but off stays in sight; folding it away is remembered in this browser.
+	let showOff = $state(true);
+	try {
+		showOff = localStorage.getItem('othrys.off') !== 'closed';
+	} catch {}
+	function toggleOff() {
+		showOff = !showOff;
+		try {
+			localStorage.setItem('othrys.off', showOff ? 'open' : 'closed');
+		} catch {}
+	}
 	let openLine = $state(null);
 	const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -285,15 +295,23 @@
 
 			{#if off.length}
 				<div class="offs">
-					<button type="button" class="offb" aria-expanded={showOff} onclick={() => (showOff = !showOff)}>
+					<button type="button" class="offb" aria-expanded={showOff} onclick={toggleOff}>
 						<svg viewBox="0 0 24 24" class:down={showOff} aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>{off.length} off
 					</button>
 					{#if showOff}
 						<div class="board-grid">
 							{#each off as { s, st } (s.id)}
-								<div class="offc">
-									<span style="min-width: 0; flex: 1"><span class="offn">{s.name}</span><span class="dim offw">{#if s.node}<span class="dot nd" style="background: {nodeColor(s.node)}" role="img" aria-label={s.node} title={s.node}></span>{/if}{st.text}</span></span>
-									{#if st.text === 'stopped' && canStart(s)}<button type="button" class="btn sm" aria-label="Start {s.name}" onclick={() => runOn(s, 'start')}>Start</button>{/if}
+								<div class="app offc" class:absent={st.text !== 'stopped'}>
+									<div class="app-link">
+										<span class="app-icon"><Icon ref={s.icon} name={s.name} size={36} /></span>
+										<span class="app-text">
+											<span class="app-name"><span class="cut" title={s.name}>{s.name}</span>{#if s.node}<span class="dot nd" style="background: {nodeColor(s.node)}" role="img" aria-label={s.node} title={s.node}></span>{/if}</span>
+											<span class="app-desc">{st.text}</span>
+										</span>
+										{#if st.text === 'stopped' && canStart(s)}
+											<button type="button" class="play" aria-label="Start {s.name}" title="Start {s.name}" onclick={() => runOn(s, 'start')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.start} /></svg></button>
+										{/if}
+									</div>
 								</div>
 							{/each}
 						</div>
@@ -434,10 +452,24 @@
 	.offb:hover { color: var(--text); }
 	.offb svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s; }
 	.offb svg.down { transform: rotate(90deg); }
-	.offc { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-radius: 10px; border: 1px dashed #2c3544; min-width: 0; }
-	.offn { display: block; font-weight: 500; font-size: 13px; color: #c9d1dc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-	.offw { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+	.offc { background: rgba(23, 28, 37, 0.55); }
+	.offc.absent { background: none; border: 1px dashed #2c3544; }
+	.offc .app-icon { filter: grayscale(0.85); opacity: 0.55; transition: filter 0.15s, opacity 0.15s; }
+	.offc:hover .app-icon { filter: none; opacity: 0.9; }
+	.offc .app-name { color: #aeb8c6; }
+	.offc .nd { opacity: 0.7; }
+	.play { flex: 0 0 32px; width: 32px; height: 32px; border-radius: 8px; border: 1px solid #2c3544; background: var(--panel2); color: #c9d1dc; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+	.play svg { width: 15px; height: 15px; fill: currentColor; }
+	.play:hover { background: #11241b; border-color: #1e4a33; color: #7fe3b0; }
+	.play:focus-visible { outline: 2px solid var(--atlas); outline-offset: 2px; }
+	.offc .app-desc::first-letter { text-transform: uppercase; }
+	@media (hover: none) {
+		.offc.app .app-text { padding-right: 0; }
+		.offc .app-link { gap: 8px; }
+		/* Small to leave room for the name, but easy to hit. */
+		.play { position: relative; flex-basis: 30px; width: 30px; height: 30px; }
+		.play::after { content: ''; position: absolute; inset: -12px -10px; }
+	}
 
 	.group { display: flex; flex-direction: column; gap: 8px; }
 	.editbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -477,5 +509,5 @@
 		.services { padding: 0; border: 0; background: none; }
 		.board-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	}
-	@media (prefers-reduced-motion: reduce) { .offb svg { transition: none; } }
+	@media (prefers-reduced-motion: reduce) { .offb svg, .offc .app-icon { transition: none; } }
 </style>
