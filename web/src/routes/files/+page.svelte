@@ -159,7 +159,7 @@
 	}
 </script>
 
-<svelte:head><title>Othrys — Files</title></svelte:head>
+<svelte:head><title>Cronos — Files</title></svelte:head>
 <svelte:window onkeydown={onKey} />
 
 <div class="top">

@@ -87,7 +87,7 @@
 	}
 </script>
 
-<svelte:head><title>Othrys — {project}</title></svelte:head>
+<svelte:head><title>Cronos — {project}</title></svelte:head>
 
 <div class="head">
 	<a class="back" href="/stacks" aria-label="Back to stacks">

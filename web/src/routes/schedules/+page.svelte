@@ -50,7 +50,7 @@
 	const toggle = (id) => (open[id] = !open[id]);
 </script>
 
-<svelte:head><title>Othrys — Schedules</title></svelte:head>
+<svelte:head><title>Cronos — Schedules</title></svelte:head>
 
 <div class="head">
 	<h1 class="ptitle">Scheduled jobs</h1>

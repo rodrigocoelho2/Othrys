@@ -31,7 +31,7 @@
 	const late = (g) => g.last_backup && Date.now() / 1000 - g.last_backup.ts > max;
 </script>
 
-<svelte:head><title>Othrys — Proxmox</title></svelte:head>
+<svelte:head><title>Cronos — Proxmox</title></svelte:head>
 
 <div class="head">
 	<h1 class="ptitle">Proxmox</h1>

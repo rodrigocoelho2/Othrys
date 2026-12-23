@@ -124,7 +124,7 @@
 	const shortImage = (i) => (i.startsWith('sha256:') ? i.slice(7, 19) : i.replace(/^.*\//, ''));
 </script>
 
-<svelte:head><title>Othrys — {name}</title></svelte:head>
+<svelte:head><title>Cronos — {name}</title></svelte:head>
 
 {#if !node}
 	<div class="card" style="padding: 20px">Unknown node: {name}</div>

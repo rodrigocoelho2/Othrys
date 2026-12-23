@@ -127,7 +127,7 @@ pub async fn run_op(docker: Option<Docker>, op: StackOp) -> Result<StackReply> {
             let note = if missing {
                 Some("Some compose files of this stack are not on this node's disk (a Portainer stack on a Portainer Agent keeps them inside its container). Edit it in Portainer.".into())
             } else if p.is_self {
-                Some("This is Othrys itself: running compose here would stop the agent half way. Update it with scripts/update.sh on Atlas.".into())
+                Some("This is Cronos itself: running compose here would stop the agent half way. Update it with scripts/update.sh on Atlas.".into())
             } else if p.dir.starts_with("/data/compose/") {
                 Some("Portainer stack: you edit the same file Portainer shows. Environment variables set in Portainer stay in Portainer.".into())
             } else {
@@ -138,7 +138,7 @@ pub async fn run_op(docker: Option<Docker>, op: StackOp) -> Result<StackReply> {
         StackOp::Write { project: name, file, data } => {
             let p = project(&docker, &name).await?;
             if p.is_self {
-                bail!("Othrys's own stack is updated with scripts/update.sh");
+                bail!("Cronos's own stack is updated with scripts/update.sh");
             }
             if !p.files.iter().any(|f| f == &file) {
                 bail!("{file} is not a compose file of {name}");
@@ -173,7 +173,7 @@ pub fn run(terms: &crate::term::Terminals, session: String, docker: Option<Docke
             let docker = docker.ok_or_else(|| anyhow!("Docker is not available on this node"))?;
             let p = project(&docker, &name).await?;
             if p.is_self {
-                bail!("this is Othrys itself: update it with scripts/update.sh on Atlas");
+                bail!("this is Cronos itself: update it with scripts/update.sh on Atlas");
             }
             let dir = resolve(&p.dir, &p.mounts);
             let mut args: Vec<String> = vec!["compose".into(), "-p".into(), name.clone()];

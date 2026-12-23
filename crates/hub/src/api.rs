@@ -485,7 +485,7 @@ async fn logs(
         return e.into_response();
     }
     if !same_origin(&headers) {
-        return (StatusCode::FORBIDDEN, "logs must be opened from Othrys itself").into_response();
+        return (StatusCode::FORBIDDEN, "logs must be opened from Cronos itself").into_response();
     }
     let (tx, id) = {
         let nodes = app.nodes.read().await;
@@ -583,7 +583,7 @@ async fn stack_run(
         Err(e) => return e.into_response(),
     };
     if !same_origin(&headers) {
-        return (StatusCode::FORBIDDEN, "stacks must be run from Othrys itself").into_response();
+        return (StatusCode::FORBIDDEN, "stacks must be run from Cronos itself").into_response();
     }
     let Some(action) = StackAction::parse(&q.action) else { return (StatusCode::BAD_REQUEST, "unknown action").into_response() };
     if let Err(e) = node_does_stacks(&app, &node).await {
@@ -690,7 +690,7 @@ async fn terminal(
         Err(e) => return e.into_response(),
     };
     if !same_origin(&headers) {
-        return (StatusCode::FORBIDDEN, "terminal must be opened from Othrys itself").into_response();
+        return (StatusCode::FORBIDDEN, "terminal must be opened from Cronos itself").into_response();
     }
     let tx = {
         let nodes = app.nodes.read().await;

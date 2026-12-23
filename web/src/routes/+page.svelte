@@ -125,7 +125,7 @@
 </script>
 
 <svelte:window onpointerdown={closeMenu} onkeydown={(e) => e.key === 'Escape' && (menu = null)} />
-<svelte:head><title>Othrys — Overview</title></svelte:head>
+<svelte:head><title>Cronos — Overview</title></svelte:head>
 
 <div class="top">
 	<h1 class="hello">{greeting()}, {app.user?.username ?? 'Rodas'}</h1>

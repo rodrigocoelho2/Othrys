@@ -6,6 +6,7 @@
 	import { app, start, logout } from '#lib/store.svelte.js';
 	import { nodeColor } from '#lib/format.js';
 	import { toasts, dismiss, ICON } from '#lib/actions.svelte.js';
+	import Logo from '#lib/Logo.svelte';
 	import Palette from '#lib/Palette.svelte';
 
 	let { children } = $props();
@@ -64,10 +65,8 @@
 <div class="shell">
 	<nav class="side" aria-label="Main navigation">
 		<a class="brand" href="/">
-			<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"
-				><path d="M3 23 L11 8 L15 15 L18 10 L25 23 Z" fill="none" stroke="#FF9F43" stroke-width="2" stroke-linejoin="round" /><circle cx="18" cy="6" r="2" fill="#5AB0FF" /></svg
-			>
-			<span>Othrys</span>
+			<Logo size={28} />
+			<span>Cronos</span>
 		</a>
 		{#each nav as item (item.label)}
 			<a class="item" class:active={item.active} href={item.href}>
@@ -102,10 +101,8 @@
 
 	<header class="top">
 		<a class="brand" href="/">
-			<svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"
-				><path d="M3 23 L11 8 L15 15 L18 10 L25 23 Z" fill="none" stroke="#FF9F43" stroke-width="2" stroke-linejoin="round" /><circle cx="18" cy="6" r="2" fill="#5AB0FF" /></svg
-			>
-			<span>Othrys</span>
+			<Logo size={26} />
+			<span>Cronos</span>
 		</a>
 		<span class="live" class:on={app.live} title={app.live ? 'live' : 'reconnecting'}></span>
 		{#if app.loaded && !app.unauthorized}
@@ -125,7 +122,7 @@
 			<div class="card" style="padding: 20px">{app.error}</div>
 		{:else if app.unauthorized}
 			<div class="card login">
-				<h1>Othrys</h1>
+				<h1>Cronos</h1>
 				<p class="muted">Sign in with Discord to see the homelab.</p>
 				<a class="btn primary" href="/auth/login">Sign in with Discord</a>
 			</div>

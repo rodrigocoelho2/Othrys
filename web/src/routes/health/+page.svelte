@@ -43,7 +43,7 @@
 	const pxBackups = $derived((app.proxmox?.nodes ?? []).flatMap((n) => n.guests.filter((g) => !g.template).map((g) => ({ ...g, host: n.name }))));
 </script>
 
-<svelte:head><title>Othrys — Disks & backups</title></svelte:head>
+<svelte:head><title>Cronos — Disks & backups</title></svelte:head>
 
 <div class="head">
 	<h1 class="ptitle">Disks & backups</h1>

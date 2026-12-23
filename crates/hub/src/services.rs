@@ -493,7 +493,7 @@ pub fn import_glance_once(app: &App) {
     }
     let _ = app.db.set_setting("glance_imported", &now().to_string());
     info!(services, links, "imported from Glance (one time)");
-    app.log(None, "info", &format!("Imported {services} services and {links} links from Glance. Othrys no longer reads Glance."), None);
+    app.log(None, "info", &format!("Imported {services} services and {links} links from Glance. Cronos no longer reads Glance."), None);
 }
 
 /// Lê o glance.yml (e os ficheiros `$include`): só os widgets `monitor` (serviços) e `bookmarks` (links).
@@ -655,8 +655,41 @@ fn seed_favourites_once(app: &App) {
     }
 }
 
+/// Nome novo de um cartão da própria app, se ainda tiver o nome antigo por omissão.
+fn renamed(name: &str) -> Option<&'static str> {
+    match name {
+        "Othrys" => Some("Cronos"),
+        "Othrys Hub" => Some("Cronos hub"),
+        "Othrys agent" | "Othrys Agent" => Some("Cronos agent"),
+        _ => None,
+    }
+}
+
+/// Uma vez: a app passou a chamar-se Cronos. Só muda os cartões que ainda têm o nome antigo;
+/// contentores, pastas e variáveis continuam `othrys`.
+fn rename_cards_once(app: &App) {
+    if app.db.setting("renamed_cronos").is_some() {
+        return;
+    }
+    let dir = std::path::Path::new(&app.cfg.data_dir).join("icons-custom");
+    let logo = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("cronos.svg"), include_str!("cronos.svg")));
+    for mut s in app.db.services().unwrap_or_default() {
+        let Some(name) = renamed(&s.name) else { continue };
+        if !s.container.as_deref().is_some_and(|c| c.starts_with("othrys")) {
+            continue;
+        }
+        s.name = name.into();
+        if logo.is_ok() {
+            s.icon = Some("custom:cronos.svg".into());
+        }
+        let _ = app.db.update_service(s.id, &s);
+    }
+    let _ = app.db.set_setting("renamed_cronos", "1");
+}
+
 pub async fn run(app: Arc<App>) {
     import_glance_once(&app);
+    rename_cards_once(&app);
     seed_not_deployed_once(&app);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
@@ -742,6 +775,8 @@ mod tests {
         assert_eq!(pretty_name("kardia-website"), "Kardia");
         assert_eq!(pretty_name("shared-sql"), "Shared SQL");
         assert_eq!(pretty_name("othrys-hub"), "Othrys Hub");
+        assert_eq!(renamed("Othrys"), Some("Cronos"));
+        assert_eq!(renamed("My Othrys"), None);
         assert_eq!(pretty_name("jellyfin"), "Jellyfin");
     }
 

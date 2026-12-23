@@ -21,7 +21,7 @@
 	);
 </script>
 
-<svelte:head><title>Othrys — Stacks</title></svelte:head>
+<svelte:head><title>Cronos — Stacks</title></svelte:head>
 
 <div class="head">
 	<h1 class="ptitle">Stacks</h1>

@@ -1,6 +1,6 @@
-// Othrys service worker: keeps the app shell so it opens instantly and offline,
+// Cronos service worker: keeps the app shell so it opens instantly and offline,
 // but never caches /api or /auth (live data and sign-in always go to the hub).
-const CACHE = 'othrys-shell-v1';
+const CACHE = 'othrys-shell-v2';
 
 self.addEventListener('install', (e) => {
 	e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icon-192.png'])).then(() => self.skipWaiting()));

@@ -35,7 +35,7 @@
 	const statusColor = { connecting: 'var(--yellow)', open: 'var(--green)', closed: '#5c6675' };
 </script>
 
-<svelte:head><title>Othrys — Terminal</title></svelte:head>
+<svelte:head><title>Cronos — Terminal</title></svelte:head>
 
 <div class="top">
 	<h1 class="ptitle" style="margin-right: auto">Terminal</h1>

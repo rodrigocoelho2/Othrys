@@ -38,7 +38,7 @@ pub fn lookup(key: &str) -> Option<Known> {
         "dexo" | "livingdex" | "living-dex" => k("Dexo", "Living Dex", "apps"),
         "hearthstack" => k("Hearthstack", "Hearthstack site", "apps"),
         "camada" => k("Camada", "3D printing", "apps"),
-        "othrys" => k("Othrys", "Homelab control", "apps"),
+        "othrys" => k("Cronos", "Homelab control", "apps"),
         // Media
         "jellyfin" => k("Jellyfin", "Movies & shows", "media"),
         "seerr" | "jellyseerr" | "overseerr" => k("Seerr", "Requests", "media"),
@@ -62,7 +62,7 @@ pub fn lookup(key: &str) -> Option<Known> {
         "shared-sql" | "mssql" | "sql-server" => Known { name: "SQL Server", desc: None, category: "infrastructure", port: None },
         "watchtower" => k("Watchtower", "Auto updates", "infrastructure"),
         "portainer_agent" | "portainer-agent" => k("Portainer agent", "Agent for Portainer", "infrastructure"),
-        "othrys-agent" => k("Othrys agent", "Node agent", "infrastructure"),
+        "othrys-agent" => k("Cronos agent", "Node agent", "infrastructure"),
         "docker-state" => k("docker-state", "Container states for Glance", "infrastructure"),
         "pihole" | "pi-hole" => k("Pi-hole", "DNS filter", "infrastructure"),
         // Secrets & code

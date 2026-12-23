@@ -3,7 +3,7 @@
 	import { bytes, pct, uptime, nodeColor } from '#lib/format.js';
 </script>
 
-<svelte:head><title>Othrys — Nodes</title></svelte:head>
+<svelte:head><title>Cronos — Nodes</title></svelte:head>
 
 <h1 class="ptitle">Nodes</h1>
 
