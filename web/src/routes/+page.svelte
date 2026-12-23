@@ -303,9 +303,9 @@
 		{/if}
 	</section>
 
-	<div class="side-col">
-		<section class="card feed">
-			<h2 style="font-size: 15px">Activity</h2>
+	<div class="side-col"><div class="side-in">
+		<section class="card aside">
+			<h2>Activity</h2>
 			{#each lines as a (a.id)}
 				<div class="ev">
 					<span class="dot" style="margin-top: 6px; background: {kindColor[a.kind] ?? 'var(--dim)'}"></span>
@@ -313,7 +313,7 @@
 						{#if a.items.length > 1}
 							<button type="button" class="evb" aria-expanded={openLine === a.id} onclick={() => (openLine = openLine === a.id ? null : a.id)}>{a.text}</button>
 						{:else}<div>{a.text}</div>{/if}
-						<div class="mono dim" style="font-size: 11px">{ago(a.ts)}{a.nodes.length ? ` · ${both(a.nodes)}` : ''}</div>
+						<div class="mono dim" style="font-size: 12px; margin-top: 2px">{ago(a.ts)}{a.nodes.length ? ` · ${both(a.nodes)}` : ''}</div>
 						{#if openLine === a.id}
 							<ul class="evs">{#each a.items.slice(0, 30) as i (i.id)}<li>{i.text}</li>{/each}</ul>
 						{/if}
@@ -324,17 +324,17 @@
 			{/each}
 		</section>
 		{#if linkGroups.length || editing}
-			<section class="card feed">
-				<h2 style="font-size: 15px">Links</h2>
+			<section class="card aside">
+				<h2>Links</h2>
 				{#each linkGroups as [group, links] (group)}
 					<div class="lgroup">
 						<div class="label">{group}</div>
 						<div class="links">
 							{#each links as l (l.url)}
 								{#if editing}
-									<button type="button" class="lnk" title="Edit" onclick={() => openEdit(l)}><Icon ref={l.icon} name={l.name} size={16} />{l.name} ✎</button>
+									<button type="button" class="lnk" title="Edit" onclick={() => openEdit(l)}><Icon ref={l.icon} name={l.name} size={18} />{l.name} ✎</button>
 								{:else}
-									<a class="lnk" href={l.url} target="_blank" rel="noopener noreferrer" title={l.url}><Icon ref={l.icon} name={l.name} size={16} />{l.name}</a>
+									<a class="lnk" href={l.url} target="_blank" rel="noopener noreferrer" title={l.url}><Icon ref={l.icon} name={l.name} size={18} />{l.name}</a>
 								{/if}
 							{/each}
 						</div>
@@ -343,7 +343,7 @@
 				{#if editing}<button type="button" class="btn sm" onclick={() => openAdd('link')}>Add link</button>{/if}
 			</section>
 		{/if}
-	</div>
+	</div></div>
 </div>
 
 <style>
@@ -384,8 +384,10 @@
 	.quiet .flink { opacity: 0.55; }
 	.fname { display: flex; align-items: center; gap: 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-	.row { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
-	.services { flex: 999 1 560px; min-width: 0; padding: 16px 18px 14px; display: flex; flex-direction: column; gap: 16px; border: 1px solid var(--line-soft); border-radius: 14px; background: rgba(16, 21, 28, 0.86); }
+	/* The right column grows with the screen instead of staying a narrow strip. */
+	.row { display: grid; grid-template-columns: minmax(0, 1fr) clamp(290px, 27%, 960px); gap: 16px; align-items: start; }
+	@media (max-width: 1100px) { .row { grid-template-columns: minmax(0, 1fr); } }
+	.services { min-width: 0; padding: 16px 18px 14px; display: flex; flex-direction: column; gap: 16px; border: 1px solid var(--line-soft); border-radius: 14px; background: rgba(16, 21, 28, 0.86); }
 	.shead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 	.chips { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; }
 	.chips .chip { min-height: 32px; padding: 0 12px; font-size: 13px; }
@@ -445,13 +447,17 @@
 	.hid { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 4px 2px 10px; border-radius: 8px; background: var(--panel2); border: 1px dashed var(--line); }
 	.btn.sm { height: 32px; padding: 0 12px; font-size: 13px; }
 
-	.side-col { flex: 1 1 272px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
-	.lgroup { display: flex; flex-direction: column; gap: 6px; }
-	.links { display: flex; flex-wrap: wrap; gap: 6px; }
-	.lnk { display: inline-flex; align-items: center; gap: 6px; font: 12px Inter, sans-serif; padding: 4px 10px 4px 6px; border-radius: 8px; background: var(--panel2); border: 1px solid var(--line); color: var(--text); text-decoration: none; cursor: pointer; }
+	.side-col { min-width: 0; container-type: inline-size; }
+	.side-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+	/* Room for both: activity and links side by side. */
+	@container (min-width: 700px) { .side-in { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+	.lgroup { display: flex; flex-direction: column; gap: 8px; }
+	.links { display: flex; flex-wrap: wrap; gap: 8px; }
+	.lnk { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; box-sizing: border-box; font: 13px Inter, sans-serif; padding: 0 12px 0 9px; border-radius: 8px; background: var(--panel2); border: 1px solid var(--line); color: var(--text); text-decoration: none; cursor: pointer; }
 	.lnk:hover { border-color: #3a4558; color: #fff; }
-	.feed { min-width: 0; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-	.ev { display: flex; gap: 10px; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+	.aside { min-width: 0; padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
+	.aside h2 { font-size: 17px; }
+	.ev { display: flex; gap: 12px; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 	.evb { all: unset; cursor: pointer; }
 	.evb:hover { color: #fff; text-decoration: underline; text-decoration-color: #4a5668; text-underline-offset: 3px; }
 	.evb:focus-visible { outline: 2px solid var(--atlas); outline-offset: 2px; border-radius: 3px; }

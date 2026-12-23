@@ -85,7 +85,8 @@ export function groupActivity(activity, nodes = [], services = []) {
 			lines.push({ link: a.node, ts: a.ts, kind: a.kind, text: a.text, nodes: new Set([a.node]), items: [a] });
 			continue;
 		}
-		const prev = lines.at(-1);
+		// The same notice again (a disk still full after a restart) is the same line.
+		const prev = a.actor ? lines.at(-1) : lines.findLast((x) => x.text === a.text && day(x.ts) === day(a.ts));
 		if (prev && prev.text === a.text) {
 			prev.items.push(a);
 			prev.ts = a.ts;
@@ -115,6 +116,15 @@ export function groupActivity(activity, nodes = [], services = []) {
 			l.nodes.add(b.node);
 			l.items.push(...b.events);
 		} else done.push({ verb: v, names: [name], ts: b.ts, kind: COLOR[v] ?? 'ok', nodes: new Set([b.node]), items: [...b.events] });
+	}
+	// Updating Othrys drops both nodes for a moment: part of the update, not news.
+	for (const u of bursts.filter((b) => b.app === 'othrys' || b.app === 'othrys-hub')) {
+		const l = done.find((x) => x.items.includes(u.events[0]));
+		if (!l) continue;
+		for (const x of lines.filter((x) => x.link && Math.abs(x.ts - u.ts) <= 180 && !/ disconnected$/.test(x.text))) {
+			l.items.push(...x.items);
+			lines.splice(lines.indexOf(x), 1);
+		}
 	}
 	for (const l of done) {
 		const many = l.names.length > 1;

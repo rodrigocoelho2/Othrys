@@ -6,7 +6,6 @@ mod auth;
 mod catalog;
 mod config;
 mod db;
-mod feed;
 mod icons;
 mod issues;
 mod proxmox;

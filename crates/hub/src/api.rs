@@ -58,8 +58,6 @@ pub fn router() -> Router<Arc<App>> {
         .route("/proxmox/{node}/{kind}/{vmid}/{action}", post(crate::proxmox::action))
         .route("/icons/custom/{name}", axum::routing::put(crate::icons::upload).layer(DefaultBodyLimit::max(600 * 1024)))
         .route("/icon", get(crate::icons::handler))
-        .route("/feed", get(crate::feed::get_feed))
-        .route("/feed/config", get(crate::feed::get_config).put(crate::feed::put_config))
         .route("/services", post(create_service))
         .route("/services/{id}/favourite", axum::routing::put(favourite_service))
         .route("/services/{id}", axum::routing::put(update_service).delete(delete_service))

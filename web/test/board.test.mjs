@@ -25,4 +25,7 @@ assert.equal(state('Loki').cls, 'bad');
 assert.equal(state('RomM').cls, 'bad'); // exit 1 is a crash, not "off"
 assert.equal(state('Camada').cls, 'off');
 assert.deepEqual(B.stackState({ name: 'websites', containers: nodes[0].containers.filter((c) => c.stack === 'websites') }).problems, [{ cls: 'warn', text: 'camada is stopped' }]);
+// A disk warning repeated after each restart, and nodes coming back with an Othrys update.
+const again = groupActivity([ev(0, '/volume2 on prometheus is 94% full', 'prometheus', null, 'warn'), ev(600, 'othrys-hub was recreated (new image?)'), ev(605, 'atlas connected (agent v0.8.1)'), ev(606, 'prometheus connected (agent v0.7.3)', 'prometheus'), ev(660, '/volume2 on prometheus is 94% full', 'prometheus', null, 'warn')].reverse(), [], []);
+assert.deepEqual(again.map((x) => `${x.text} ${x.items.length}`), ['/volume2 on prometheus is 94% full 2', 'othrys-hub updated 3']);
 console.log('ok');

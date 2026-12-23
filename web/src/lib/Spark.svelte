@@ -1,13 +1,10 @@
 <script>
 	/** Pequeno gráfico de linha em SVG. */
-	/** `fit`: scale between the lowest and highest value (prices) instead of from zero. */
-	let { values = [], color = '#5AB0FF', max = null, label = '', fit = false } = $props();
+	let { values = [], color = '#5AB0FF', max = null, label = '' } = $props();
 	const points = $derived.by(() => {
 		if (values.length < 2) return '';
-		const top = max ?? Math.max(...values, fit ? -Infinity : 1);
-		const low = fit ? Math.min(...values) : 0;
-		const range = top - low || 1;
-		return values.map((v, i) => `${((i / (values.length - 1)) * 200).toFixed(1)},${(42 - ((Math.min(v, top) - low) / range) * 38).toFixed(1)}`).join(' ');
+		const top = max ?? Math.max(...values, 1);
+		return values.map((v, i) => `${((i / (values.length - 1)) * 200).toFixed(1)},${(42 - (Math.min(v, top) / top) * 38).toFixed(1)}`).join(' ');
 	});
 </script>
 

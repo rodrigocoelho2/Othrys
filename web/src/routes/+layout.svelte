@@ -35,7 +35,6 @@
 		...(app.proxmox?.configured ? [{ href: '/proxmox', label: 'Proxmox', active: path === '/proxmox' }] : []),
 		{ href: '/health', label: 'Disks & backups', active: path === '/health', badge: app.issues.filter((i) => i.href === '/health').length },
 		{ href: '/schedules', label: 'Schedules', active: path === '/schedules', badge: app.issues.filter((i) => i.href === '/schedules').length },
-		{ href: '/feed', label: 'Feed', active: path === '/feed' },
 		{ href: '/files', label: 'Files', active: path === '/files' },
 		{ href: '/terminal', label: 'Terminal', active: path === '/terminal' }
 	]);
@@ -43,14 +42,12 @@
 	const tabs = $derived([
 		{ href: '/', label: 'Overview', icon: 'home', active: path === '/' },
 		{ href: '/stacks', label: 'Stacks', icon: 'stack', active: path.startsWith('/stacks') },
-		{ href: '/nodes', label: 'Nodes', icon: 'server', active: path.startsWith('/nodes') || path === '/proxmox' },
-		{ href: '/feed', label: 'Feed', icon: 'feed', active: path === '/feed' }
+		{ href: '/nodes', label: 'Nodes', icon: 'server', active: path.startsWith('/nodes') || path === '/proxmox' }
 	]);
 	const ICONS = {
 		home: 'M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z',
 		stack: 'M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5',
 		server: 'M5 4h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM5 14h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zM8 7h.01M8 17h.01',
-		feed: 'M5 5h14M5 10h14M5 15h9M5 20h6',
 		more: 'M5 12h.01M12 12h.01M19 12h.01'
 	};
 	let more = $state(false);
