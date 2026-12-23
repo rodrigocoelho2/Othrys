@@ -61,6 +61,7 @@ pub fn router() -> Router<Arc<App>> {
         .route("/feed", get(crate::feed::get_feed))
         .route("/feed/config", get(crate::feed::get_config).put(crate::feed::put_config))
         .route("/services", post(create_service))
+        .route("/services/{id}/favourite", axum::routing::put(favourite_service))
         .route("/services/{id}", axum::routing::put(update_service).delete(delete_service))
 }
 
@@ -132,6 +133,26 @@ async fn update_service(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
     }
 }
 
+#[derive(Deserialize)]
+struct Favourite {
+    on: bool,
+}
+
+/// Pôr ou tirar um cartão dos favoritos do topo.
+async fn favourite_service(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<i64>, Json(body): Json<Favourite>) -> Response {
+    if let Err(e) = require_admin(&app, &headers) {
+        return e.into_response();
+    }
+    match app.db.set_favourite(id, body.on) {
+        Ok(true) => {
+            app.services_changed.notify_one();
+            Json(json!({ "ok": true })).into_response()
+        }
+        Ok(false) => (StatusCode::NOT_FOUND, "unknown service").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
 async fn delete_service(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
     let user = match require_admin(&app, &headers) {
         Ok(u) => u,
@@ -171,7 +192,7 @@ async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     Json(json!({
         "nodes": app.node_views().await,
         "services": *app.services.read().await,
-        "activity": app.db.recent_activity(30).unwrap_or_default(),
+        "activity": app.db.recent_activity(200).unwrap_or_default(),
         "proxmox": *app.proxmox.read().await,
         "issues": *app.issues.read().await,
         "user": user,

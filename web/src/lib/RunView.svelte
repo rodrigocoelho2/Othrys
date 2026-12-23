@@ -50,7 +50,7 @@
 
 <style>
 	.rv { display: flex; flex-direction: column; min-height: 0; }
-	.bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+	.bar { height: auto; border-radius: 0; background: none; overflow: visible; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 	.st { font-size: 12px; color: var(--muted); }
 	.st.ok { color: #7fe3b0; }
 	.st.bad { color: #ff9c9c; }

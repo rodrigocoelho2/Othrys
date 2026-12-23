@@ -102,7 +102,7 @@
 
 <style>
 	.lv { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-	.bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+	.bar { height: auto; border-radius: 0; background: none; overflow: visible; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 	.bar input { flex: 1; min-width: 0; height: 28px; padding: 0 9px; border-radius: 7px; background: var(--panel2); border: 1px solid var(--line); outline: 0; font-size: 12px; }
 	.st { font-size: 11px; color: var(--muted); white-space: nowrap; }
 	.st.live { color: #7fe3b0; }

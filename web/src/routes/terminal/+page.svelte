@@ -38,7 +38,7 @@
 <svelte:head><title>Othrys — Terminal</title></svelte:head>
 
 <div class="top">
-	<h1 style="font-size: 28px; letter-spacing: -0.02em; margin-right: auto">Terminal</h1>
+	<h1 class="ptitle" style="margin-right: auto">Terminal</h1>
 	{#if app.user}
 		{#each nodes as n (n.name)}
 			<button type="button" class="btn" onclick={() => add(n.name)}><span class="dot" style="background: {nodeColor(n.name)}"></span>New shell on {n.name}</button>

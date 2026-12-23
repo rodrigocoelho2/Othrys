@@ -15,7 +15,8 @@ export const app = $state({
 	issues: [],
 	/** /api/schedules, loaded when the Schedules page opens. */
 	schedules: null,
-	query: ''
+	/** The command palette (Cmd+K) is open. */
+	palette: false
 });
 
 let source;
@@ -64,7 +65,7 @@ function listen() {
 	// Only refetch when the Schedules page has been opened.
 	source.addEventListener('schedules', () => app.schedules && loadSchedules());
 	source.addEventListener('activity', (e) => {
-		app.activity = [JSON.parse(e.data), ...app.activity].slice(0, 50);
+		app.activity = [JSON.parse(e.data), ...app.activity].slice(0, 200);
 	});
 }
 
@@ -130,7 +131,8 @@ const send = (method, url, body) =>
 export const services = {
 	create: (s) => send('POST', '/api/services', s),
 	update: (id, s) => send('PUT', `/api/services/${id}`, s),
-	remove: (id) => send('DELETE', `/api/services/${id}`)
+	remove: (id) => send('DELETE', `/api/services/${id}`),
+	favourite: (id, on) => send('PUT', `/api/services/${id}/favourite`, { on })
 };
 
 // ---------- stacks, health, Proxmox ----------

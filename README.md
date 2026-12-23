@@ -87,9 +87,16 @@ By hand:
 - `.env` holds `ATLAS_AGENT_TOKEN` and `PROMETHEUS_AGENT_TOKEN`; `OTHRYS_AGENT_TOKENS` lists both.
 - The Discord redirect is `http://192.168.1.191:7780/auth/callback`.
 
+## Finding your way
+
+- **Cmd+K** (Ctrl+K) from any page: `restart jellyfin`, `logs kardia`, `open grafana`, a page, a stack or a link. Restart and stop ask for a second Enter.
+- The **⋯** on a card restarts, stops, opens the logs or the stack, and adds the app to the **favourites** at the top. An app that runs on both nodes is one card with two dots.
+- Cards only speak up when something is wrong: unhealthy, restarting, crashed (an exit code other than a normal stop) or not answering. What you turned off is under "off". Jobs that run once and finish, like `*-db-deploy`, don't count as stopped.
+- **CPU temperature of a VM** comes from its Proxmox host, if node-exporter runs there (see `OTHRYS_PROXMOX_EXPORTER`).
+
 ## Settings
 
-**Hub:** `OTHRYS_AGENT_TOKENS` (`node:token,…`, required), `OTHRYS_BIND` (`0.0.0.0:7780`), `OTHRYS_DATA` (`/data`), `OTHRYS_GLANCE_CONFIG` (one-time import), `OTHRYS_GLANCE_URL` (copies Glance's own icons), `OTHRYS_NODE_HOSTS` (`node=ip,ip;node=ip`), `OTHRYS_PUBLIC_URL` (comma separated, main first), `OTHRYS_PROXMOX_URL`, `OTHRYS_PROXMOX_TOKEN`, `OTHRYS_PROXMOX_INSECURE` (true), `OTHRYS_BACKUP_MAX_HOURS` (26), `OTHRYS_RETENTION_DAYS` (7), `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `OTHRYS_DISCORD_ALLOWED_IDS` (usernames or IDs), `OTHRYS_SESSION_SECRET`.
+**Hub:** `OTHRYS_AGENT_TOKENS` (`node:token,…`, required), `OTHRYS_BIND` (`0.0.0.0:7780`), `OTHRYS_DATA` (`/data`), `OTHRYS_GLANCE_CONFIG` (one-time import), `OTHRYS_GLANCE_URL` (copies Glance's own icons), `OTHRYS_NODE_HOSTS` (`node=ip,ip;node=ip`), `OTHRYS_PUBLIC_URL` (comma separated, main first), `OTHRYS_PROXMOX_URL`, `OTHRYS_PROXMOX_TOKEN`, `OTHRYS_PROXMOX_INSECURE` (true), `OTHRYS_PROXMOX_EXPORTER` (node-exporter on the Proxmox host, for its CPU temperature; default `http://<proxmox host>:9100/metrics`, `off` to disable), `OTHRYS_BACKUP_MAX_HOURS` (26), `OTHRYS_RETENTION_DAYS` (7), `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `OTHRYS_DISCORD_ALLOWED_IDS` (usernames or IDs), `OTHRYS_SESSION_SECRET`.
 
 **Agent:** `OTHRYS_NODE`, `OTHRYS_AGENT_TOKEN` (both required), `OTHRYS_HUB_URL` (`ws://127.0.0.1:7780/agent/ws`), `OTHRYS_DISKS` (`/`), `OTHRYS_FILE_ROOTS` (empty = no file browser), `OTHRYS_TERMINAL` (`true`), `OTHRYS_SHELL_USER` (empty = root), `OTHRYS_SHELL_CMD` (overrides the node shell command), `OTHRYS_STACKS` (true), `OTHRYS_SMART` (true), `OTHRYS_BACKUP_CHECKS`, `OTHRYS_SCHEDULES` (true), `OTHRYS_HOST_SERVICES` (`tailscaled`; comma-separated systemd units, `none` to turn off), `OTHRYS_NSENTER` (true; false when the agent runs on the node itself), `OTHRYS_METRICS_SECONDS` (2), `OTHRYS_CONTAINERS_SECONDS` (10).
 

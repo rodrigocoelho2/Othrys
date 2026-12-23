@@ -23,12 +23,12 @@
 
 	const PILL = {
 		ok: ['ok', 'OK'],
-		ran: ['ok', 'RAN'],
-		running: ['run', 'RUNNING'],
-		failed: ['bad', 'FAILED'],
-		missed: ['warn', 'MISSED'],
-		warning: ['warn', 'CHECK LOG'],
-		never: ['unk', 'NOT YET'],
+		ran: ['ok', 'Ran'],
+		running: ['run', 'Running'],
+		failed: ['bad', 'Failed'],
+		missed: ['warn', 'Missed'],
+		warning: ['warn', 'Check log'],
+		never: ['unk', 'Not yet'],
 		unknown: ['unk', '—']
 	};
 	const pill = (s) => PILL[s] ?? PILL.unknown;
@@ -53,8 +53,8 @@
 <svelte:head><title>Othrys — Schedules</title></svelte:head>
 
 <div class="head">
-	<h1 style="font-size: 28px; letter-spacing: -0.02em; margin-right: auto">Scheduled jobs</h1>
-	<span class="dim" style="font-size: 12.5px">cron, systemd timers, containers and Proxmox backups · read every 5 min</span>
+	<h1 class="ptitle">Scheduled jobs</h1>
+	<span class="muted sub">cron, systemd timers, containers and Proxmox</span>
 </div>
 
 {#if scheduleIssues.length}
@@ -75,24 +75,23 @@
 			<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d={ICON[j.kind] ?? ICON.cron} /></svg>
 			<div class="main">
 				<div class="title">
-					<span class="name">{j.name}</span>
-					<span class="dim when">{j.human ?? j.schedule}</span>
+					<span class="name">{j.name}</span><span class="pill {cls}">{word}</span>
 				</div>
 				<div class="facts">
+					<span class="when">{j.human ?? j.schedule}</span>
 					{#if !j.enabled}<span>disabled</span>{:else if j.next_run}<span title={date(j.next_run)}>next {until(j.next_run)}</span>{/if}
 					{#if j.last_run}<span title={date(j.last_run)}>last run {ago(j.last_run)}</span>
 					{:else if j.last_output}<span title={date(j.last_output)}>last output {ago(j.last_output)}</span>{/if}
-					<span class="mono src">{KIND[j.kind] ?? j.kind} · {j.source}</span>
 					{#if j.detail}<span class:warn={j.status !== 'ok'}>{j.detail}</span>{/if}
 				</div>
 			</div>
-			<span class="pill {cls}">{word}</span>
 			<svg class="chev" class:up={open[j.id]} viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
 		</button>
 		{#if open[j.id]}
 			<div class="more">
 				<dl>
 					<dt>Schedule</dt><dd class="mono">{j.schedule}</dd>
+					<dt>From</dt><dd><span class="mono wrap">{j.source}</span> <span class="dim">({KIND[j.kind] ?? j.kind})</span></dd>
 					{#if j.command}<dt>{j.kind === 'timer' ? 'Runs' : 'Command'}</dt><dd class="mono wrap">{j.command}</dd>{/if}
 					{#if j.user}<dt>User</dt><dd class="mono">{j.user}</dd>{/if}
 					{#if j.next_run}<dt>Next</dt><dd>{date(j.next_run)}</dd>{/if}
@@ -113,14 +112,15 @@
 	<section class="card"><div class="dim pad">Loading…</div></section>
 {/if}
 
+<div class="pcols">
 {#each nodes as n (n.node)}
 	{@const s = n.schedules}
 	<section class="card">
 		<div class="srow">
 			<span class="dot" style="background: {nodeColor(n.node)}"></span>
-			<h2 style="font-size: 17px; margin: 0; flex: 1">{n.node} {#if s}<span class="dim" style="font-size: 12.5px; font-weight: 400">· {tzNote(s)}</span>{/if}</h2>
-			{#if s}<span class="dim" style="font-size: 12px">read {ago(s.ts)}</span>{/if}
-			{#if app.actionsEnabled && n.supported}<button type="button" class="btn sm" disabled={checking[n.node] || !n.connected} onclick={() => check(n.node)}>{checking[n.node] ? 'Checking…' : 'Check now'}</button>{/if}
+			<h2 style="font-size: 16px">{n.node}</h2>
+			{#if s}<span class="muted" style="font-size: 13px" title="read {ago(s.ts)}">{tzNote(s)}</span>{/if}
+			{#if app.actionsEnabled && n.supported}<button type="button" class="btn sm" style="margin-left: auto" title={s ? `Read ${ago(s.ts)}` : undefined} disabled={checking[n.node] || !n.connected} onclick={() => check(n.node)}>{checking[n.node] ? 'Checking…' : 'Check now'}</button>{/if}
 		</div>
 		{#if !n.supported}
 			<div class="dim pad">Update this node's agent to see its scheduled jobs.</div>
@@ -137,7 +137,7 @@
 			{#if system(s).length}
 				<button type="button" class="sys" aria-expanded={!!showSystem[n.node]} onclick={() => (showSystem[n.node] = !showSystem[n.node])}>
 					<svg class="chev" class:up={showSystem[n.node]} viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-					System jobs ({system(s).length}){#if system(s).some((j) => j.status === 'failed')}<span class="warn"> · {system(s).filter((j) => j.status === 'failed').length} failed</span>{/if}
+					{system(s).length} system jobs{#if system(s).some((j) => j.status === 'failed')}<span class="warn"> · {system(s).filter((j) => j.status === 'failed').length} failed</span>{:else}, all fine{/if}
 				</button>
 				{#if showSystem[n.node]}
 					<div class="list">
@@ -154,7 +154,7 @@
 	<section class="card">
 		<div class="srow">
 			<span class="dot" style="background: #e57000"></span>
-			<h2 style="font-size: 17px; margin: 0; flex: 1">Proxmox <span class="dim" style="font-size: 12.5px; font-weight: 400">· backup jobs</span></h2>
+			<h2 style="font-size: 16px">Proxmox</h2><span class="muted" style="font-size: 13px">backup jobs</span>
 		</div>
 		{#if pxError}
 			<div class="pad warn" style="font-size: 13.5px">{pxError}</div>
@@ -183,11 +183,11 @@
 		{/if}
 	</section>
 {/if}
+</div>
 
 <style>
-	.head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 	.pad { padding: 16px; }
-	.srow { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line-soft); }
+	.srow { display: flex; align-items: center; gap: 10px; padding: 12px 16px; min-height: 58px; box-sizing: border-box; border-bottom: 1px solid var(--line-soft); }
 	.btn.sm { height: 32px; padding: 0 12px; font-size: 12.5px; }
 	.list > * + * { border-top: 1px solid var(--line-soft); }
 	.job.off { opacity: 0.55; }
@@ -196,11 +196,10 @@
 	.row:focus-visible { outline: 2px solid var(--accent, #5ab0ff); outline-offset: -2px; }
 	.ico { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 	.main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
-	.title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
+	.title { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; min-width: 0; }
 	.name { font-weight: 600; }
-	.when { font-size: 13px; }
-	.facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
-	.src { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+	.when::first-letter { text-transform: uppercase; }
+	.facts { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--muted); }
 	.warn { color: var(--yellow) !important; }
 	.chev { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2; transition: transform 0.15s; }
 	.chev.up { transform: rotate(180deg); }
@@ -213,7 +212,7 @@
 	.sys { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 8px; padding: 11px 16px; border-top: 1px solid var(--line-soft); font-size: 12.5px; color: var(--muted); cursor: pointer; }
 	.sys:hover { color: var(--text, #e6edf5); }
 	.note { font-size: 12px; padding: 8px 16px 12px; border-top: 1px solid var(--line-soft); }
-	.pill { font-size: 11px; font-weight: 700; letter-spacing: 0.03em; padding: 4px 9px; border-radius: 11px; white-space: nowrap; }
+	.pill { font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 8px; white-space: nowrap; }
 	.pill.ok { background: #12301f; color: #7fe3b0; }
 	.pill.run { background: #13263d; color: #8cc8ff; }
 	.pill.warn { background: #2a2112; color: #f2c94c; }
@@ -226,6 +225,5 @@
 	.issue svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 	@media (max-width: 640px) {
 		.more { padding-left: 16px; }
-		.when { flex-basis: 100%; }
 	}
 </style>

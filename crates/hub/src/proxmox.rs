@@ -61,6 +61,8 @@ pub struct PxNode {
     pub mem: u64,
     pub maxmem: u64,
     pub uptime: u64,
+    /// Temperatura do CPU, lida do node-exporter do anfitrião (a API do Proxmox não a dá).
+    pub temp_c: Option<f32>,
     pub storages: Vec<PxStorage>,
     pub guests: Vec<PxGuest>,
     pub disks: Vec<PxDisk>,
@@ -148,6 +150,30 @@ async fn get(app: &App, http: &reqwest::Client, path: &str) -> Result<Value, Str
     }
     let v: Value = r.json().await.map_err(|e| e.to_string())?;
     Ok(v["data"].clone())
+}
+
+/// CPU do anfitrião pelo node-exporter, se lá estiver. Sem ele não há temperatura, e não é um erro.
+async fn host_temp(http: &reqwest::Client, url: &str) -> Option<f32> {
+    let r = http.get(url).timeout(Duration::from_secs(3)).send().await.ok()?.error_for_status().ok()?;
+    cpu_temp(&r.text().await.ok()?)
+}
+
+/// O máximo dos sensores do CPU no texto do node-exporter. O nome do sensor (coretemp, k10temp)
+/// vem à parte, em node_hwmon_chip_names; nos AMD o chip só tem o endereço PCI.
+fn cpu_temp(metrics: &str) -> Option<f32> {
+    let label = |l: &str, k: &str| l.split_once(&format!("{k}=\""))?.1.split('"').next().map(str::to_string);
+    let cpu: Vec<String> = metrics
+        .lines()
+        .filter(|l| l.starts_with("node_hwmon_chip_names{"))
+        .filter(|l| label(l, "chip_name").is_some_and(|n| ["coretemp", "k10temp", "zenpower"].contains(&n.as_str())))
+        .filter_map(|l| label(l, "chip"))
+        .collect();
+    metrics
+        .lines()
+        .filter(|l| l.starts_with("node_hwmon_temp_celsius{") && label(l, "chip").is_some_and(|c| cpu.contains(&c)))
+        .filter_map(|l| l.rsplit(' ').next()?.parse::<f32>().ok())
+        .filter(|t| t.is_finite() && *t > 0.0 && *t < 150.0)
+        .fold(None, |a: Option<f32>, t| Some(a.map_or(t, |a| a.max(t))))
 }
 
 fn u(v: &Value) -> u64 {
@@ -319,6 +345,10 @@ async fn poll(app: &App, http: &reqwest::Client) -> ProxmoxView {
             for n in list.as_array().cloned().unwrap_or_default() {
                 v.nodes.push(node(app, http, &n).await);
             }
+            // Só há um endereço configurado, por isso só se sabe de quem é o sensor com um nó.
+            if let ([only], Some(url)) = (v.nodes.as_mut_slice(), px.exporter.as_deref()) {
+                only.temp_c = host_temp(http, url).await;
+            }
             v.nodes.sort_by(|a, b| a.name.cmp(&b.name));
             v.ok = true;
             match get(app, http, "/cluster/backup").await {
@@ -437,5 +467,17 @@ pub async fn action(State(app): State<Arc<App>>, headers: HeaderMap, Path((node,
             (StatusCode::BAD_GATEWAY, msg).into_response()
         }
         Err(e) => (StatusCode::BAD_GATEWAY, e.to_string()).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_cpu_sensor_only() {
+        let m = "node_hwmon_chip_names{chip=\"nvme_nvme0\",chip_name=\"nvme\"} 1\nnode_hwmon_chip_names{chip=\"platform_coretemp_0\",chip_name=\"coretemp\"} 1\nnode_hwmon_temp_celsius{chip=\"nvme_nvme0\",sensor=\"temp1\"} 70.85\nnode_hwmon_temp_celsius{chip=\"platform_coretemp_0\",sensor=\"temp1\"} 41\nnode_hwmon_temp_celsius{chip=\"platform_coretemp_0\",sensor=\"temp2\"} 38\n";
+        assert_eq!(cpu_temp(m), Some(41.0));
+        assert_eq!(cpu_temp("up 1\n"), None);
     }
 }

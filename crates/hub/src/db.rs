@@ -54,6 +54,10 @@ pub struct StoredService {
     /// App (stack ou contentor) que este cartão segue, para o estado running/stopped.
     #[serde(default)]
     pub container: Option<String>,
+    /// Lugar nos favoritos do topo (0 = não é favorito). Muda-se só em set_favourite: gravar o
+    /// cartão não lhe toca.
+    #[serde(default, skip_deserializing)]
+    pub favourite: i64,
 }
 
 fn default_kind() -> String {
@@ -92,6 +96,8 @@ impl Db {
         )?;
         // v0.4: cada serviço pode seguir um app (grupo de contentores) para mostrar o estado.
         let _ = conn.execute("ALTER TABLE services ADD COLUMN container TEXT", []);
+        // v0.8: favoritos no topo da Overview.
+        let _ = conn.execute("ALTER TABLE services ADD COLUMN fav INTEGER NOT NULL DEFAULT 0", []);
         Ok(Self(Mutex::new(conn)))
     }
 
@@ -148,7 +154,7 @@ impl Db {
     pub fn services(&self) -> Result<Vec<StoredService>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, kind, name, url, node, grp, icon, description, check_url, hidden, container FROM services ORDER BY sort, id",
+            "SELECT id, kind, name, url, node, grp, icon, description, check_url, hidden, container, fav FROM services ORDER BY sort, id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(StoredService {
@@ -163,6 +169,7 @@ impl Db {
                 check_url: r.get(8)?,
                 hidden: r.get::<_, i64>(9)? != 0,
                 container: r.get(10)?,
+                favourite: r.get(11)?,
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
@@ -190,6 +197,16 @@ impl Db {
     pub fn set_hidden(&self, id: i64, hidden: bool) -> Result<()> {
         self.conn().execute("UPDATE services SET hidden=?2 WHERE id=?1", params![id, hidden as i64])?;
         Ok(())
+    }
+
+    pub fn set_favourite(&self, id: i64, on: bool) -> Result<bool> {
+        // Um favorito novo vai para o fim; voltar a marcar um que já o é não o muda de lugar.
+        let sql = if on {
+            "UPDATE services SET fav = CASE WHEN fav > 0 THEN fav ELSE (SELECT COALESCE(MAX(fav), 0) + 1 FROM services) END WHERE id=?1"
+        } else {
+            "UPDATE services SET fav = 0 WHERE id=?1"
+        };
+        Ok(self.conn().execute(sql, params![id])? > 0)
     }
 
     pub fn set_container(&self, id: i64, container: &str) -> Result<()> {

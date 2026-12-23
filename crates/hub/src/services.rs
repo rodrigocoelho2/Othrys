@@ -48,6 +48,8 @@ pub struct ServiceView {
     pub state: Option<&'static str>,
     pub container: Option<String>,
     pub hidden: bool,
+    /// Lugar nos favoritos; 0 = não é.
+    pub favourite: i64,
     /// up, down, link, hidden
     pub status: &'static str,
     pub http_status: Option<u16>,
@@ -340,6 +342,7 @@ fn sync_apps(app: &App, nodes: &std::collections::BTreeMap<String, crate::state:
             check_url: None,
             hidden: false,
             container: Some(g.key.clone()),
+            favourite: 0,
         };
         if app.db.insert_service(&s).is_ok() {
             info!(app = %g.key, node = %g.node, "new app on the services board");
@@ -366,6 +369,7 @@ fn sync_apps(app: &App, nodes: &std::collections::BTreeMap<String, crate::state:
                 check_url: None,
                 hidden: false,
                 container: Some(key.clone()),
+                favourite: 0,
             };
             if app.db.insert_service(&s).is_ok() {
                 info!(unit = %u.name, %node, "new system service on the services board");
@@ -432,6 +436,7 @@ pub async fn collect(app: &App) -> Vec<ServiceView> {
                 description: s.description,
                 source: if s.container.is_some() { "app" } else { "othrys" },
                 hidden: s.hidden,
+                favourite: s.favourite,
                 state,
                 container: s.container,
                 status: "unknown",
@@ -480,6 +485,7 @@ pub fn import_glance_once(app: &App) {
             check_url: d.check_url,
             hidden: false,
             container: None,
+            favourite: 0,
         };
         if app.db.insert_service(&s).is_ok() {
             if d.kind == "link" { links += 1 } else { services += 1 }
@@ -608,6 +614,7 @@ fn seed_not_deployed_once(app: &App) {
             check_url: None,
             hidden: false,
             container: Some(key.into()),
+            favourite: 0,
         });
     }
     if !stored.iter().any(|s| s.url.contains(":8006")) {
@@ -623,9 +630,29 @@ fn seed_not_deployed_once(app: &App) {
             check_url: None,
             hidden: false,
             container: None,
+            favourite: 0,
         });
     }
     let _ = app.db.set_setting("seeded_not_deployed", "1");
+}
+
+/// Uma vez: os favoritos de partida do topo da Overview. Depois mudam-se na UI, cartão a cartão.
+fn seed_favourites_once(app: &App) {
+    const START: &[&str] = &["jellyfin", "seerr", "jellyseerr", "vaultwarden", "grafana", "gitea", "kardia", "obol", "milo"];
+    if app.db.setting("seeded_favourites").is_some() {
+        return;
+    }
+    let mut any = false;
+    let stored = app.db.services().unwrap_or_default();
+    for key in START {
+        if let Some(s) = stored.iter().find(|s| !s.hidden && s.container.as_deref() == Some(*key)) {
+            any |= app.db.set_favourite(s.id, true).unwrap_or(false);
+        }
+    }
+    // Numa instalação nova ainda não há cartões: tenta outra vez quando os agentes ligarem.
+    if any {
+        let _ = app.db.set_setting("seeded_favourites", "1");
+    }
 }
 
 pub async fn run(app: Arc<App>) {
@@ -648,6 +675,7 @@ pub async fn run(app: Arc<App>) {
             // Alguém mudou um serviço na UI: atualizar já.
             _ = app.services_changed.notified() => {}
         }
+        seed_favourites_once(&app);
         let views = collect(&app).await;
         let views: Vec<ServiceView> = join_all(views.into_iter().map(|v| check(&client, v))).await;
         for v in views.iter().filter(|v| v.kind == "service" && !v.hidden) {

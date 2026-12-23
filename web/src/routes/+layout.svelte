@@ -4,6 +4,8 @@
 	import { onMount } from 'svelte';
 	import { app, start, logout } from '#lib/store.svelte.js';
 	import { nodeColor } from '#lib/format.js';
+	import { toasts, dismiss, ICON } from '#lib/actions.svelte.js';
+	import Palette from '#lib/Palette.svelte';
 
 	let { children } = $props();
 	onMount(() => {
@@ -12,11 +14,17 @@
 		if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
 	});
 
+	function shortcut(e) {
+		if (e.key.toLowerCase() !== 'k' || e.altKey || e.shiftKey || !(e.metaKey || e.ctrlKey) || !app.loaded || app.unauthorized) return;
+		// Ctrl+K means "delete to the end of the line" in a shell.
+		if (e.ctrlKey && e.target.closest?.('.xterm')) return;
+		e.preventDefault();
+		app.palette = !app.palette;
+	}
+
 	const path = $derived(page.url.pathname);
-	const firstNode = $derived(app.nodes[0]?.name);
 	const nav = $derived([
 		{ href: '/', label: 'Overview', active: path === '/' },
-		{ href: firstNode ? `/nodes/${firstNode}` : '/', label: 'Containers', active: path.startsWith('/nodes/') },
 		{ href: '/stacks', label: 'Stacks', active: path.startsWith('/stacks') },
 		...(app.proxmox?.configured ? [{ href: '/proxmox', label: 'Proxmox', active: path === '/proxmox' }] : []),
 		{ href: '/health', label: 'Disks & backups', active: path === '/health', badge: app.issues.filter((i) => i.href === '/health').length },
@@ -43,10 +51,12 @@
 	$effect(() => {
 		path;
 		more = false;
+		app.palette = false;
 	});
 	const moreActive = $derived(['/files', '/terminal', '/health', '/schedules'].includes(path));
 </script>
 
+<svelte:window onkeydown={shortcut} />
 <div class="bg" aria-hidden="true"></div>
 <div class="shell">
 	<nav class="side" aria-label="Main navigation">
@@ -67,10 +77,11 @@
 		{#each app.nodes as n (n.name)}
 			<a class="item" class:active={path === `/nodes/${n.name}`} href={`/nodes/${n.name}`}>
 				<span class="dot" style="background: {nodeColor(n.name)}"></span>{n.name}
-				<span class="dot" style="margin-left: auto; background: {n.connected ? 'var(--green)' : '#5c6675'}" title={n.connected ? 'connected' : 'offline'}></span>
+				{#if n.connected}<span class="count" title="containers running">{n.containers.filter((c) => c.state === 'running').length}</span>{:else}<span class="count" style="color: #ff9c9c">offline</span>{/if}
 			</a>
 		{/each}
 
+		{#if app.loaded && !app.live && !app.unauthorized}<div class="recon" role="status"><span class="dot" style="background: var(--yellow)"></span>Reconnecting…</div>{/if}
 		<div class="who">
 			{#if app.user}
 				{#if app.user.avatar}<img src={app.user.avatar} alt="" width="32" height="32" />{:else}<span class="avatar">{app.user.username[0]}</span>{/if}
@@ -94,6 +105,9 @@
 			<span>Othrys</span>
 		</a>
 		<span class="live" class:on={app.live} title={app.live ? 'live' : 'reconnecting'}></span>
+		{#if app.loaded && !app.unauthorized}
+			<button type="button" class="find" aria-label="Search or run a command" onclick={() => (app.palette = true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.search} /></svg></button>
+		{/if}
 		{#if app.user}
 			{#if app.user.avatar}<img class="me" src={app.user.avatar} alt="Signed in as {app.user.username}" width="32" height="32" />{:else}<span class="avatar me">{app.user.username[0]}</span>{/if}
 		{:else if app.discord}
@@ -130,6 +144,12 @@
 			{#if app.issues.length}<span class="badge tab">{app.issues.length}</span>{/if}
 		</button>
 	</nav>
+	{#if app.palette}<Palette />{/if}
+	<div class="toasts" role="status" aria-live="polite">
+		{#each toasts as t (t.id)}
+			<button type="button" class="toast" class:bad={!t.ok} title="Dismiss" onclick={() => dismiss(t.id)}>{t.text}</button>
+		{/each}
+	</div>
 	{#if more}
 		<button type="button" class="scrim" aria-label="Close the menu" onclick={() => (more = false)}></button>
 		<div class="sheet" id="more-sheet" role="dialog" aria-label="More">
@@ -182,6 +202,12 @@
 		.side .label { display: none; }
 		.side .who { width: 100%; margin-top: 6px; padding-top: 10px; }
 	}
+	.count { margin-left: auto; font: 500 11px var(--mono); color: var(--dim); }
+	.recon { margin-top: auto; padding: 10px 12px; display: flex; align-items: center; gap: 8px; font-size: 13px; color: #f7d77a; }
+	.recon + .who { margin-top: 0; }
+	.toasts { position: fixed; z-index: 60; right: 24px; bottom: 24px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+	.toast { pointer-events: auto; max-width: min(440px, calc(100vw - 28px)); padding: 12px 16px; border-radius: 12px; border: 1px solid #1e4a33; background: #11241b; color: #9becc4; font: 14px/1.4 Inter, sans-serif; text-align: left; overflow-wrap: anywhere; cursor: pointer; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5); }
+	.toast.bad { border-color: #6b2f2f; background: #2e1818; color: #ffc4c4; }
 	/* Phone: top bar + bottom tab bar instead of the sidebar. */
 	.top, .tabbar, .sheet, .scrim { display: none; }
 	@media (max-width: 760px) {
@@ -192,6 +218,9 @@
 			border-bottom: 1px solid var(--line-soft);
 		}
 		.top .brand { padding: 0; margin-right: auto; font-size: 19px; }
+		.toasts { left: 14px; right: 14px; bottom: calc(76px + env(safe-area-inset-bottom)); align-items: stretch; }
+		.find { width: 44px; height: 44px; margin: -4px 0; border-radius: 11px; border: 1px solid #2c3544; background: var(--panel); color: #c9d1dc; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+		.find svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 		.live { width: 8px; height: 8px; border-radius: 4px; background: #5c6675; }
 		.live.on { background: var(--green); }
 		.me { width: 32px; height: 32px; border-radius: 16px; }

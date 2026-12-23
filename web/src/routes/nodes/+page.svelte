@@ -5,7 +5,7 @@
 
 <svelte:head><title>Othrys — Nodes</title></svelte:head>
 
-<h1 style="font-size: 28px; letter-spacing: -0.02em">Nodes</h1>
+<h1 class="ptitle">Nodes</h1>
 
 <div class="grid">
 	{#each app.nodes as n (n.name)}

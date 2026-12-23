@@ -163,7 +163,7 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="top">
-	<h1 style="font-size: 28px; letter-spacing: -0.02em; margin-right: auto">Files</h1>
+	<h1 class="ptitle" style="margin-right: auto">Files</h1>
 	{#if nodes.length > 1}
 		<div class="tabs" role="tablist" aria-label="Node">
 			{#each nodes as n (n.name)}

@@ -61,8 +61,8 @@ export function nodeColor(name) {
 	return EXTRA[h % EXTRA.length];
 }
 
-/** Bar colour: node colour up to 70%, yellow up to 85%, red above. */
-export const levelColor = (p, base) => (p >= 85 ? '#FF6B6B' : p >= 70 ? '#F2C94C' : base);
+/** Bar colour everywhere: the base colour up to 75%, yellow up to 90%, red above. */
+export const levelColor = (p, base) => (p >= 90 ? '#FF6B6B' : p >= 75 ? '#F2C94C' : base);
 
 export function greeting() {
 	const h = new Date().getHours();

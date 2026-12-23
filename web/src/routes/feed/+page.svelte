@@ -29,7 +29,9 @@
 
 	const sources = $derived(feed?.sources ?? []);
 	const rss = $derived(sources.filter((s) => s.kind === 'rss'));
-	const reddit = $derived(sources.filter((s) => s.kind === 'reddit'));
+	// Reddit now refuses readers without an account: what can't be read stays out of the way.
+	const reddit = $derived(sources.filter((s) => s.kind === 'reddit' && !s.error));
+	const blocked = $derived(sources.filter((s) => s.kind === 'reddit' && s.error));
 	const hn = $derived(sources.find((s) => s.kind === 'hackernews'));
 	const redditTab = $derived(reddit.find((s) => s.id === tab.reddit) ?? reddit[0]);
 
@@ -85,9 +87,9 @@
 <svelte:head><title>Othrys — Feed</title></svelte:head>
 
 <div class="head">
-	<h1 style="font-size: 28px; letter-spacing: -0.02em; margin-right: auto">Feed</h1>
-	{#if feed}<span class="dim" style="font-size: 12px">updated {ago(feed.updated)}</span>{/if}
-	{#if app.actionsEnabled}<button type="button" class="btn" onclick={openEdit}>Edit feed</button>{/if}
+	<h1 class="ptitle">Feed</h1>
+	{#if feed}<span class="muted sub">updated {ago(feed.updated)}</span>{/if}
+	{#if app.actionsEnabled}<button type="button" class="btn" style="margin-left: auto" onclick={openEdit}>Edit feed</button>{/if}
 </div>
 
 {#if editing}
@@ -196,13 +198,15 @@
 			</div>
 		{/if}
 	</div>
+	{#if blocked.length}
+		<p class="dim" style="margin: 0; font-size: 13px">Reddit doesn't let apps read it without an account, so {#each blocked as b, i (b.id)}{i ? ' and ' : ''}<a href={b.url} target="_blank" rel="noopener noreferrer">{b.title}</a>{/each} {blocked.length > 1 ? 'are' : 'is'} hidden here.</p>
+	{/if}
 {/if}
 
 <style>
-	.head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 	.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; align-items: start; }
 	.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-	h2 { font-size: 15px; padding: 14px 16px 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+	h2 { font-size: 16px; padding: 14px 16px 10px; font-weight: 600; }
 	h2 a { color: inherit; }
 	.pad { padding: 16px; }
 	.err { padding: 12px 16px; color: #ffb3b3; background: #2a1a1a; }

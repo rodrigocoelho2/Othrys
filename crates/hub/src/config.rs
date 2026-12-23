@@ -21,6 +21,9 @@ pub struct Proxmox {
     pub token: String,
     /// O Proxmox usa um certificado próprio: aceitar sem validar (só na LAN).
     pub insecure: bool,
+    /// node-exporter do anfitrião, para a temperatura do CPU. Por omissão <host>:9100;
+    /// OTHRYS_PROXMOX_EXPORTER muda o endereço ou desliga ("off").
+    pub exporter: Option<String>,
 }
 
 pub struct Config {
@@ -121,7 +124,13 @@ impl Config {
                     if !token.contains('!') || !token.contains('=') {
                         bail!("OTHRYS_PROXMOX_TOKEN must look like user@pam!othrys=<secret>");
                     }
+                    let exporter = match get("OTHRYS_PROXMOX_EXPORTER").as_deref() {
+                        Some("off") => None,
+                        Some(u) => Some(u.to_string()),
+                        None => url::Url::parse(&url).ok().and_then(|u| u.host_str().map(|h| format!("http://{h}:9100/metrics"))),
+                    };
                     Some(Proxmox {
+                        exporter,
                         url: url.trim_end_matches('/').to_string(),
                         token,
                         insecure: get("OTHRYS_PROXMOX_INSECURE").map(|v| v != "false" && v != "0").unwrap_or(true),

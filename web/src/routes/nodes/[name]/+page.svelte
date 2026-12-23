@@ -1,7 +1,9 @@
 <script>
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { app, containerAction, history } from '#lib/store.svelte.js';
-	import { bytes, pct, uptime, ago, nodeColor, rate, iconFor } from '#lib/format.js';
+	import { bytes, pct, uptime, ago, nodeColor, levelColor, rate, iconFor } from '#lib/format.js';
+	import { tempOf } from '#lib/board.js';
 	import Icon from '#lib/Icon.svelte';
 	import Spark from '#lib/Spark.svelte';
 	import Term from '#lib/Term.svelte';
@@ -11,6 +13,7 @@
 	const name = $derived(page.params.name);
 	const node = $derived(app.nodes.find((n) => n.name === name));
 	const color = $derived(nodeColor(name));
+	const temp = $derived(tempOf(node, app.proxmox));
 
 	let points = $state([]);
 	let span = $state(24);
@@ -103,6 +106,18 @@
 		logsOf = c.name;
 		requestAnimationFrame(() => panels?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
 	}
+	// /nodes/x?logs=container (from a card or Cmd+K) opens those logs.
+	const wanted = $derived(page.url.searchParams.get('logs'));
+	let opened = ''; // once per link: after that, the buttons decide
+	$effect(() => {
+		const id = `${name}/${wanted}`;
+		const c = wanted && panels && opened !== id && node?.containers.find((c) => c.name === wanted);
+		if (!c) return;
+		opened = id;
+		untrack(() => showLogs(c));
+		// Again once the new page has settled: opening a page scrolls it to the top.
+		setTimeout(() => panels?.scrollIntoView({ block: 'nearest' }), 250);
+	});
 	const tipFor = (c, action) => (confirming === `${c.id}:${action}` ? `Click again to ${action} ${c.name}` : `${VERB[action]} ${c.name}`);
 
 	const cpu = (v) => (v == null ? '…' : v < 10 ? `${v.toFixed(1)}%` : `${Math.round(v)}%`);
@@ -119,7 +134,7 @@
 			<svg width="22" height="22" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="5" rx="1.5" fill="none" stroke={color} stroke-width="1.6" /><rect x="3" y="12" width="14" height="5" rx="1.5" fill="none" stroke={color} stroke-width="1.6" /></svg>
 		</div>
 		<div style="margin-right: auto; min-width: 0">
-			<h1 style="font-size: 28px; letter-spacing: -0.02em">{node.name}</h1>
+			<h1 class="nodename">{node.name}</h1>
 			<div class="muted" style="font-size: 13px">
 				{#if node.info}{node.info.cpu_model} · {node.info.cpu_cores} cores · {node.info.os} · kernel {node.info.kernel} · agent v{node.info.agent_version}{:else}waiting for the agent{/if}
 			</div>
@@ -141,14 +156,14 @@
 			<div class="dim" style="font-size: 11px">of {bytes(node.metrics?.mem_total)}</div>
 		</div>
 		<div class="card stat">
-			<div class="srow"><span>Network · {span} h</span><span class="mono" style="color: var(--text)">↓ {rate(node.metrics?.net_rx_bps)} · ↑ {rate(node.metrics?.net_tx_bps)}</span></div>
+			<div class="srow"><span>Network</span><span class="mono" style="color: var(--text)">↓ {rate(node.metrics?.net_rx_bps)} · ↑ {rate(node.metrics?.net_tx_bps)}</span></div>
 			<Spark values={points.map((p) => p.rx + p.tx)} color="#3DD68C" label="Network traffic over time" />
-			<div class="dim" style="font-size: 11px">physical interfaces</div>
+			<div class="dim" style="font-size: 11px">last {span} h, physical interfaces</div>
 		</div>
 		<div class="card stat">
 			<div class="srow"><span>Health</span></div>
 			<div class="kv"><span>Uptime</span><span class="mono">{uptime(node.metrics?.uptime_s)}</span></div>
-			<div class="kv"><span>Temperature</span><span class="mono">{node.metrics?.temp_c ? `${Math.round(node.metrics.temp_c)} °C` : '—'}</span></div>
+			<div class="kv"><span>Temperature</span><span class="mono">{temp ? `${Math.round(temp)} °C` : '—'}</span></div>
 			<div class="kv"><span>Load</span><span class="mono">{node.metrics ? node.metrics.load.map((l) => l.toFixed(2)).join(' ') : '—'}</span></div>
 		</div>
 	</div>
@@ -159,7 +174,7 @@
 				{@const p = d.total ? (d.used / d.total) * 100 : 0}
 				<div class="card disk">
 					<div class="srow"><span class="mono" style="color: var(--text)">{d.path}</span><span class="mono">{Math.round(p)}%</span></div>
-					<div class="meter" role="meter" aria-label="{d.path} used" aria-valuenow={Math.round(p)} aria-valuemin="0" aria-valuemax="100"><span style="width: {p}%; background: {p > 90 ? 'var(--red)' : p > 75 ? 'var(--yellow)' : color}"></span></div>
+					<div class="meter" role="meter" aria-label="{d.path} used" aria-valuenow={Math.round(p)} aria-valuemin="0" aria-valuemax="100"><span style="width: {p}%; background: {levelColor(p, color)}"></span></div>
 					<div class="dim" style="font-size: 11px">{bytes(d.used)} used · {bytes(d.total - d.used)} free of {bytes(d.total)}</div>
 				</div>
 			{/each}
@@ -287,6 +302,7 @@
 {/if}
 
 <style>
+	.nodename { font-size: 26px; letter-spacing: -0.02em; line-height: 1.2; }
 	.head { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
 	.icon { width: 44px; height: 44px; border-radius: 11px; display: flex; align-items: center; justify-content: center; }
 	.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
