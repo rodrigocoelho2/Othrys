@@ -49,9 +49,8 @@
 		}
 		return [...m.entries()].map(([g, l]) => [g, l.sort((a, b) => name(a).localeCompare(name(b)))]);
 	};
-	const SMALL = 3; // sections this small share a row
 	const sections = $derived(
-		bySection(cards, (c) => section(c.s), (c) => c.name).sort((a, b) => (a[1].length <= SMALL) - (b[1].length <= SMALL) || rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))
+		bySection(cards, (c) => section(c.s), (c) => c.name).sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))
 	);
 	const editSections = $derived(bySection(inFilter, section, (s) => s.name).sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0])));
 	const linkGroups = $derived(bySection(app.services.filter((s) => s.kind === 'link' && !s.hidden), (s) => s.group ?? 'other', (s) => s.name).sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || a[0].localeCompare(b[0])));
@@ -260,7 +259,7 @@
 			{/if}
 			<div class="boards">
 				{#each sections as [group, list] (group)}
-					<section class="board" class:small={list.length <= SMALL}>
+					<section class="board">
 						<h3 class="board-title">{group}</h3>
 						<div class="board-grid">
 							{#each list as c (c.id)}
@@ -390,9 +389,9 @@
 	.shead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 	.chips { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; }
 	.chips .chip { min-height: 32px; padding: 0 12px; font-size: 13px; }
-	.boards { display: flex; flex-wrap: wrap; gap: 18px 20px; align-items: flex-start; }
-	.board { flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-	.board.small { flex: 1 1 200px; }
+	/* One section per line, in the same order whatever the filter. */
+	.boards { display: flex; flex-direction: column; gap: 18px; }
+	.board { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 	.board-title { margin: 0; font: 600 12px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
 	.board-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 186px), 1fr)); gap: 8px; }
 	.app { position: relative; border-radius: 10px; background: #171c25; border: 1px solid transparent; min-width: 0; }
@@ -471,7 +470,6 @@
 		.row { order: 4; }
 		.services { padding: 0; border: 0; background: none; }
 		.board-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-		.board.small { flex-basis: 100%; }
 	}
 	@media (prefers-reduced-motion: reduce) { .offb svg { transition: none; } }
 </style>
