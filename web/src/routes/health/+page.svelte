@@ -13,7 +13,9 @@
 	}
 
 	// A disk needs a look when SMART fails, sectors go bad, it wears out or runs hot.
+	const asleep = (d) => /^asleep/.test(d.error ?? '');
 	function diskState(d) {
+		if (asleep(d)) return ['unk', 'Asleep'];
 		if (d.passed === false) return ['bad', 'Failing'];
 		const bad = (d.reallocated ?? 0) + (d.pending ?? 0) + (d.uncorrectable ?? 0) + (d.media_errors ?? 0);
 		if (bad > 0 || (d.percent_used ?? 0) >= 90 || (d.temp_c ?? 0) >= 55) return ['warn', 'Watch'];
@@ -75,9 +77,9 @@
 					{#each h.disks as d (d.device)}
 						{@const [cls, word] = diskState(d)}
 						<div class="row">
-							<div class="t"><span class="name">{d.device}, {d.model || 'unknown model'}</span><span class="pill {cls}">{word}</span></div>
+							<div class="t"><span class="name">{d.device}{asleep(d) && !d.model ? '' : `, ${d.model || 'unknown model'}`}</span><span class="pill {cls}">{word}</span></div>
 							<div class="facts">
-								<span>{d.size_bytes ? `${bytes(d.size_bytes)} ` : ''}{KIND(d.kind)}</span>
+								{#if d.size_bytes || d.kind}<span>{d.size_bytes ? `${bytes(d.size_bytes)} ` : ''}{KIND(d.kind)}</span>{/if}
 								{#if d.temp_c != null}<span class:warn={d.temp_c >= 55}>{Math.round(d.temp_c)} °C</span>{/if}
 								{#if hours(d.power_on_hours)}<span>{hours(d.power_on_hours)}</span>{/if}
 								{#if d.reallocated != null}<span class:warn={d.reallocated > 0}>{d.reallocated} reallocated</span>{/if}

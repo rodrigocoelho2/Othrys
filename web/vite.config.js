@@ -6,7 +6,9 @@ export default defineConfig({
 	plugins: [
 		sveltekit({
 			// SPA: o othrys-hub serve 200.html para qualquer caminho que não seja um ficheiro.
-			adapter: adapter({ fallback: '200.html' })
+			adapter: adapter({ fallback: '200.html' }),
+			// An open tab notices an update by itself (see +layout.svelte).
+			version: { pollInterval: 5 * 60_000 }
 		})
 	],
 	server: {

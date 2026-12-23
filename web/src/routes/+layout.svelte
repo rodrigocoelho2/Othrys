@@ -1,6 +1,7 @@
 <script>
 	import '../app.css';
-	import { page } from '$app/state';
+	import { page, updated } from '$app/state';
+	import { beforeNavigate } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { app, start, logout } from '#lib/store.svelte.js';
 	import { nodeColor } from '#lib/format.js';
@@ -12,6 +13,11 @@
 		start();
 		// Install as an app: service workers only run on https (e.g. Tailscale Serve) or localhost.
 		if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+	});
+
+	// After an update, the next page you open loads the new version.
+	beforeNavigate(({ willUnload, to }) => {
+		if (updated.current && !willUnload && to?.url) location.href = to.url.href;
 	});
 
 	function shortcut(e) {
