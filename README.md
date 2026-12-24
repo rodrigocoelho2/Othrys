@@ -92,7 +92,7 @@ By hand:
 
 - **Cmd+K** (Ctrl+K) from any page: `restart jellyfin`, `logs kardia`, `open grafana`, a page, a stack or a link. Restart and stop ask for a second Enter.
 - The **⋯** on a card restarts, stops, opens the logs or the stack, and adds the app to the **favourites** at the top. An app that runs on both nodes is one card with two dots.
-- Cards only speak up when something is wrong: unhealthy, restarting, crashed (an exit code other than a normal stop) or not answering. What you turned off is under "off". Jobs that run once and finish, like `*-db-deploy`, don't count as stopped.
+- Cards only speak up when something is wrong: unhealthy, restarting, crashed (an exit code other than a normal stop) or not answering. What you turned off sits dimmed at the end of its section. Jobs that run once and finish, like `*-db-deploy`, don't count as stopped.
 - **CPU temperature of a VM** comes from its Proxmox host, if node-exporter runs there (see `OTHRYS_PROXMOX_EXPORTER`).
 
 ## Settings
