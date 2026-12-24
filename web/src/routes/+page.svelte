@@ -15,17 +15,6 @@
 	let notice = $state(null);
 	let confirmDel = $state(null);
 	let menu = $state(null); // id of the card whose menu is open
-	// What is installed but off stays in sight; folding it away is remembered in this browser.
-	let showOff = $state(true);
-	try {
-		showOff = localStorage.getItem('othrys.off') !== 'closed';
-	} catch {}
-	function toggleOff() {
-		showOff = !showOff;
-		try {
-			localStorage.setItem('othrys.off', showOff ? 'open' : 'closed');
-		} catch {}
-	}
 	let openLine = $state(null);
 	const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -35,7 +24,7 @@
 	const hidden = $derived(app.services.filter((s) => s.hidden));
 	const inFilter = $derived(svcAll.filter((s) => filter === 'all' || s.node === filter));
 
-	// What runs (or should) goes on the board, one card per app; the rest waits under "off".
+	// What runs (or should) goes on the board, one card per app; what is off sits dimmed at the end of its section.
 	const cards = $derived(mergeCards(inFilter.filter((s) => cardState(s, app.nodes).cls !== 'off'), app.nodes));
 	const off = $derived(
 		inFilter
@@ -60,7 +49,9 @@
 		return [...m.entries()].map(([g, l]) => [g, l.sort((a, b) => name(a).localeCompare(name(b)))]);
 	};
 	const sections = $derived(
-		bySection(cards, (c) => section(c.s), (c) => c.name).sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))
+		[...new Set([...cards.map((c) => section(c.s)), ...off.map((x) => section(x.s))])]
+			.map((g) => [g, cards.filter((c) => section(c.s) === g).sort((a, b) => a.name.localeCompare(b.name)), off.filter((x) => section(x.s) === g)])
+			.sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))
 	);
 	const editSections = $derived(bySection(inFilter, section, (s) => s.name).sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0])));
 	const linkGroups = $derived(bySection(app.services.filter((s) => s.kind === 'link' && !s.hidden), (s) => s.group ?? 'other', (s) => s.name).sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || a[0].localeCompare(b[0])));
@@ -197,7 +188,7 @@
 	<section class="services" aria-label="Services">
 		<div class="shead">
 			<h2 style="font-size: 17px">Services</h2>
-			<span class="muted" style="font-size: 13px">{cards.filter((c) => c.cls === "ok").length} running{#if attention}, <span style="color: var(--yellow)">{attention} need{attention === 1 ? 's' : ''} attention</span>{/if}</span>
+			<span class="muted" style="font-size: 13px">{cards.filter((c) => c.cls === "ok").length} running{#if attention}, <span style="color: var(--yellow)">{attention} need{attention === 1 ? 's' : ''} attention</span>{/if}{#if off.length}, {off.length} off{/if}</span>
 			<div class="chips">
 				<button type="button" class="chip" class:on={filter === 'all'} aria-pressed={filter === 'all'} onclick={() => (filter = 'all')}>All</button>
 				{#each app.nodes as n (n.name)}
@@ -268,7 +259,7 @@
 				<p class="dim" style="margin: 0">No apps yet. Containers show up here on their own, or add one with Edit → Add service.</p>
 			{/if}
 			<div class="boards">
-				{#each sections as [group, list] (group)}
+				{#each sections as [group, list, offs] (group)}
 					<section class="board">
 						<h3 class="board-title">{group}</h3>
 						<div class="board-grid">
@@ -288,19 +279,7 @@
 									{#if menu === c.id}<CardMenu card={c} onclose={() => (menu = null)} />{/if}
 								</div>
 							{/each}
-						</div>
-					</section>
-				{/each}
-			</div>
-
-			{#if off.length}
-				<div class="offs">
-					<button type="button" class="offb" aria-expanded={showOff} onclick={toggleOff}>
-						<svg viewBox="0 0 24 24" class:down={showOff} aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>{off.length} off
-					</button>
-					{#if showOff}
-						<div class="board-grid">
-							{#each off as { s, st } (s.id)}
+							{#each offs as { s, st } (s.id)}
 								<div class="app offc" class:absent={st.text !== 'stopped'}>
 									<div class="app-link">
 										<span class="app-icon"><Icon ref={s.icon} name={s.name} size={36} /></span>
@@ -315,9 +294,9 @@
 								</div>
 							{/each}
 						</div>
-					{/if}
-				</div>
-			{/if}
+					</section>
+				{/each}
+			</div>
 		{/if}
 	</section>
 
@@ -447,11 +426,6 @@
 	.ib:hover { background: #222a36; color: #fff; }
 	.ib.danger { border-color: #7a3030; color: #ffb3b3; }
 
-	.offs { border-top: 1px solid var(--line-soft); padding-top: 10px; display: flex; flex-direction: column; gap: 10px; }
-	.offb { align-self: flex-start; min-height: 32px; padding: 0 10px 0 4px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: 13px Inter, sans-serif; cursor: pointer; display: flex; align-items: center; gap: 6px; }
-	.offb:hover { color: var(--text); }
-	.offb svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s; }
-	.offb svg.down { transform: rotate(90deg); }
 	.offc { background: rgba(23, 28, 37, 0.55); }
 	.offc.absent { background: none; border: 1px dashed #2c3544; }
 	.offc .app-icon { filter: grayscale(0.85); opacity: 0.55; transition: filter 0.15s, opacity 0.15s; }
@@ -509,5 +483,5 @@
 		.services { padding: 0; border: 0; background: none; }
 		.board-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	}
-	@media (prefers-reduced-motion: reduce) { .offb svg, .offc .app-icon { transition: none; } }
+	@media (prefers-reduced-motion: reduce) { .offc .app-icon { transition: none; } }
 </style>
