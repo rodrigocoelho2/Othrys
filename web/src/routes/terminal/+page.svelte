@@ -94,4 +94,9 @@
 	.screens { height: calc(100vh - 210px); min-height: 360px; }
 	.screen { width: 100%; height: 100%; }
 	.screen.hidden { display: none; }
+	/* Phone: end above the tab bar, so the last lines and the row of keys stay in view. */
+	@media (max-width: 760px) {
+		.hint { display: none; }
+		.screens { height: calc(100dvh - 320px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); min-height: 260px; }
+	}
 </style>
