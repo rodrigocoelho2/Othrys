@@ -46,7 +46,7 @@
 	const attention = $derived(cards.filter((c) => c.cls === 'bad' || c.cls === 'warn').length);
 	const favourites = $derived(mergeCards(svcAll.filter((s) => s.favourite), app.nodes).sort((a, b) => a.favourite - b.favourite));
 
-	const ORDER = ['apps', 'websites', 'automation', 'infrastructure', 'monitoring', 'media', 'secrets & code', 'tools', 'games'];
+	const ORDER = ['websites', 'apps', 'automation', 'infrastructure', 'monitoring', 'media', 'secrets & code', 'tools', 'games'];
 	const rank = (g) => (ORDER.includes(g) ? ORDER.indexOf(g) : g === 'other' ? 999 : 100);
 	// Tailscale alone in "system" is not worth a section of its own.
 	const section = (s) => (!s.group ? 'other' : s.group === 'system' ? 'infrastructure' : s.group);
