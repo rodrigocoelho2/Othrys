@@ -36,7 +36,7 @@ services:
       - ${GLANCE_CONFIG_DIR:-../../data/no-glance}:/glance:ro
     labels:
       com.centurylinklabs.watchtower.enable: "false"   # imagem local
-    mem_limit: 128m
+    mem_limit: 256m
 
   othrys-agent:
     build: { context: ../.., target: agent }

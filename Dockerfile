@@ -9,6 +9,12 @@ RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
+# ---- editor do mapa (homelab-diagram, já compilado) ----
+FROM alpine:3 AS diagram
+COPY scripts/diagram.sh /diagram.sh
+COPY web/diagram /ours
+RUN sh /diagram.sh /out/diagram /ours
+
 # ---- binários Rust ----
 FROM rust:1-bookworm AS rust
 WORKDIR /src
@@ -24,6 +30,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM gcr.io/distroless/cc-debian12 AS hub
 COPY --from=rust /out/othrys-hub /usr/local/bin/othrys-hub
 COPY --from=web /web/build /web
+COPY --from=diagram /out/diagram /web/diagram
 ENV OTHRYS_WEB_DIR=/web \
     OTHRYS_DATA=/data \
     OTHRYS_BIND=0.0.0.0:7780

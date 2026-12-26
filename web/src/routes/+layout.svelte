@@ -215,6 +215,7 @@
 	/* Phone: top bar + bottom tab bar instead of the sidebar. */
 	.top, .tabbar, .sheet, .scrim { display: none; }
 	@media (max-width: 760px) {
+		.shell { align-content: flex-start; }
 		.side { display: none; }
 		.top {
 			display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 20; width: 100%;

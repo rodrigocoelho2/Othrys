@@ -51,7 +51,7 @@ async fn main() -> Result<()> {
 
     let web_dir = app.cfg.web_dir.clone();
     let index = format!("{web_dir}/200.html");
-    let static_files = ServeDir::new(&web_dir).fallback(ServeFile::new(index));
+    let static_files = ServeDir::new(&web_dir).precompressed_gzip().fallback(ServeFile::new(index));
 
     let router = Router::new()
         .route("/agent/ws", get(agents::ws_handler))
@@ -77,13 +77,20 @@ async fn main() -> Result<()> {
 /// Sem isto o browser decide sozinho quanto tempo guarda a página, e depois de uma atualização
 /// continua a abrir a versão antiga. Os ficheiros com hash no nome nunca mudam; o resto confirma-se.
 async fn cache_headers(req: Request, next: Next) -> Response {
-    let hashed = req.uri().path().starts_with("/_app/immutable/");
+    let path = req.uri().path();
+    let hashed = path.starts_with("/_app/immutable/") || (path.starts_with("/diagram/_framework/") && fingerprinted(path));
     let mut res = next.run(req).await;
     // Um ficheiro com hash que já não existe devolve a página: essa não se guarda.
     let page = res.headers().get(header::CONTENT_TYPE).is_some_and(|t| t.as_bytes().starts_with(b"text/html"));
     let value = if hashed && !page && res.status().is_success() { "public, max-age=31536000, immutable" } else { "no-cache" };
     res.headers_mut().entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static(value));
     res
+}
+
+/// Os ficheiros do .NET têm o hash antes da extensão: `dotnet.runtime.ab12cd34ef.js`.
+fn fingerprinted(path: &str) -> bool {
+    let mut parts = path.rsplit('/').next().unwrap_or("").rsplit('.');
+    parts.nth(1).is_some_and(|h| h.len() == 10 && h.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) && h.bytes().any(|b| b.is_ascii_digit()))
 }
 
 async fn shutdown() {

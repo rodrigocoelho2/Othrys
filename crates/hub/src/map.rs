@@ -24,6 +24,8 @@ const REACH_AGE: i64 = 45;
 #[derive(Default)]
 pub struct Map {
     checked: i64,
+    /// Última vez que uma gravação do editor foi para a atividade.
+    logged: i64,
     reach: HashMap<String, Reach>,
     internet_ms: Option<u64>,
 }
@@ -144,12 +146,27 @@ pub async fn view(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     .into_response()
 }
 
+/// Muda com o conteúdo: quem grava diz sobre que versão trabalhou.
+fn etag(b: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("\"{}\"", hex::encode(&Sha256::digest(b)[..12]))
+}
+
+/// A versão anterior fica ao lado. O editor grava a cada alteração, por isso só uma por dia.
+fn keep_previous(p: &std::path::Path) {
+    let bak = p.with_extension("json.bak");
+    let old = std::fs::metadata(&bak).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    if old.is_none_or(|d| d > Duration::from_secs(86_400)) {
+        let _ = std::fs::copy(p, bak);
+    }
+}
+
 pub async fn download(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     if let Err(c) = require_view(&app, &headers) {
         return c.into_response();
     }
     match std::fs::read(path(&app)) {
-        Ok(b) => ([(header::CONTENT_TYPE, "application/json"), (header::CONTENT_DISPOSITION, "attachment; filename=\"cronos.homelab.json\"")], b).into_response(),
+        Ok(b) => ([(header::ETAG, etag(&b)), (header::CONTENT_TYPE, "application/json".into()), (header::CONTENT_DISPOSITION, "attachment; filename=\"cronos.homelab.json\"".into())], b).into_response(),
         Err(_) => (StatusCode::NOT_FOUND, "no diagram yet").into_response(),
     }
 }
@@ -167,14 +184,23 @@ pub async fn upload(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes
         return (StatusCode::BAD_REQUEST, e).into_response();
     }
     let (p, tmp) = (path(&app), path(&app).with_extension("tmp"));
-    // Guarda a versão anterior ao lado, para se poder voltar atrás.
-    let _ = std::fs::copy(&p, p.with_extension("json.bak"));
+    let mut m = app.map.lock().await;
+    if let (Some(want), Ok(b)) = (headers.get(header::IF_MATCH), std::fs::read(&p)) {
+        if want.as_bytes() != etag(&b).as_bytes() {
+            return (StatusCode::CONFLICT, "the diagram was changed somewhere else").into_response();
+        }
+    }
+    keep_previous(&p);
     if let Err(e) = std::fs::write(&tmp, &body).and_then(|_| std::fs::rename(&tmp, &p)) {
         return (StatusCode::INTERNAL_SERVER_ERROR, format!("could not save the diagram: {e}")).into_response();
     }
-    app.map.lock().await.checked = 0;
-    app.log(None, "action", &format!("{} updated the map", user.username), Some(&user.username));
-    Json(json!({ "ok": true })).into_response()
+    m.checked = 0;
+    let editor = headers.contains_key(header::IF_MATCH);
+    if !editor || now() - m.logged > 3600 {
+        m.logged = now();
+        app.log(None, "action", &format!("{} updated the map", user.username), Some(&user.username));
+    }
+    ([(header::ETAG, etag(&body))], Json(json!({ "ok": true }))).into_response()
 }
 
 #[cfg(test)]
@@ -187,6 +213,12 @@ mod tests {
         assert!(check(&json!({"nodes": [{"id": "a", "kind": "device"}]})).is_err());
         assert!(check(&json!({"schemaVersion": 3, "nodes": []})).is_err());
         assert!(check(&json!({"schemaVersion": 3, "nodes": [{"id": "a", "kind": "device"}], "links": [{}]})).is_err());
+    }
+
+    #[test]
+    fn versions_differ_by_content() {
+        assert_eq!(etag(b"a"), etag(b"a"));
+        assert_ne!(etag(b"a"), etag(b"b"));
     }
 
     #[test]

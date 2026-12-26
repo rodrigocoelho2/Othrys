@@ -1,5 +1,6 @@
 <script>
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { app } from '#lib/store.svelte.js';
 	import { ago } from '#lib/format.js';
 	import { toast } from '#lib/actions.svelte.js';
@@ -10,12 +11,15 @@
 	let data = $state.raw(null);
 	let error = $state('');
 	let wide = $state(1144);
-	let dialog = $state();
-	let sending = $state(false);
-	let moving = $state(true);
+	let frame = $state();
+	let ready = $state(false);
+	let editing = $state(false);
+	let zoom = $state(1);
+	let saving = $state('');
+	let view = $state('diagram');
 	let saved = {};
 	try {
-		moving = localStorage.getItem('cronos.motion') !== 'off';
+		view = localStorage.getItem('cronos.mapview') ?? (matchMedia('(max-width: 760px)').matches ? 'live' : 'diagram');
 		saved = JSON.parse(localStorage.getItem('cronos.map') ?? '{}');
 	} catch {}
 	const layers = $state({ wifi: true, public: true, backup: true, data: true, ...saved });
@@ -81,30 +85,62 @@
 			localStorage.setItem('cronos.map', JSON.stringify(layers));
 		} catch {}
 	}
-	function motion() {
-		moving = !moving;
+
+	function show(v) {
+		if (editing) edit(false);
+		view = v;
+		ready = false;
 		try {
-			localStorage.setItem('cronos.motion', moving ? 'on' : 'off');
+			localStorage.setItem('cronos.mapview', v);
 		} catch {}
 	}
 
-	async function upload(e) {
-		const f = e.currentTarget.files?.[0];
-		e.currentTarget.value = '';
-		if (!f) return;
-		sending = true;
-		try {
-			const text = await f.text();
-			read(JSON.parse(text)); // a file this page can't draw is not worth saving
-			const r = await fetch('/api/map', { method: 'PUT', headers: { 'X-Othrys': '1', 'Content-Type': 'application/json' }, body: text });
-			if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
-			await load();
-			dialog.close();
-			toast('Map updated');
-		} catch (err) {
-			toast(err instanceof SyntaxError || err instanceof TypeError ? 'This is not a homelab-diagram file (.homelab.json)' : err.message, false);
+	// ---- the full diagram: homelab-diagram's own editor, in a frame of this same site
+	const editor = () => frame?.contentWindow?.cronos;
+	const same = (t) => (t ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+	/** A name in the drawing leads to that machine's page or to the app itself. */
+	function link({ text }) {
+		const t = same(text);
+		if (t.length < 2) return null;
+		const d = [...map.devices.values()].find((d) => same(d.name) === t);
+		if (d && href(d)) return href(d);
+		const vm = [...map.devices.values()].flatMap((d) => d.vms).find((v) => v.node && same(v.name) === t);
+		if (vm) return `/nodes/${encodeURIComponent(vm.node)}`;
+		return app.services.find((s) => !s.hidden && s.url && same(s.name) === t)?.url ?? null;
+	}
+	function paint() {
+		const c = editor();
+		if (!ready || !c || !map) return;
+		c.opens = (w) => !!link(w);
+		c.paint(map.styles.map((l) => ({ ...l, hidden: !editing && layers[l.kind] === false })));
+	}
+	$effect(() => {
+		void [ready, map, editing, layers.wifi, layers.public, layers.backup, layers.data];
+		untrack(paint);
+	});
+	function edit(on) {
+		editing = on;
+		saving = '';
+		editor()?.edit(on);
+		if (!on) load();
+	}
+	function heard(e) {
+		if (e.origin !== location.origin || e.source !== frame?.contentWindow || !e.data?.cronos) return;
+		const m = e.data;
+		if (m.cronos === 'ready') {
+			ready = true;
+			zoom = editor().scale();
+			if (!data?.file && app.actionsEnabled) edit(true);
+		} else if (m.cronos === 'zoom') zoom = m.k;
+		else if (m.cronos === 'saving') saving = 'Saving…';
+		else if (m.cronos === 'saved') saving = 'Saved';
+		else if (m.cronos === 'failed') {
+			saving = 'Not saved';
+			toast(m.status === 409 ? 'This map was changed in another tab or device. Reload the page before editing.' : `Couldn't save the map: ${m.why}`, false);
+		} else if (m.cronos === 'open') {
+			const to = link(m);
+			if (to) out(to) ? window.open(to, '_blank', 'noopener') : goto(to);
 		}
-		sending = false;
 	}
 	const FLOW = { public: 'Public path', backup: 'Backups', data: 'Data' };
 	const GLOBE = 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18';
@@ -113,6 +149,7 @@
 	const about = (d) => (d.role === 'internet' ? [d.about, data.internet_ms ? `${data.internet_ms} ms` : 'not answering'].filter(Boolean).join(', ') : d.about);
 </script>
 
+<svelte:window onmessage={heard} />
 <svelte:head><title>Cronos — Map</title></svelte:head>
 
 {#snippet ports(d)}
@@ -154,12 +191,29 @@
 
 <div class="head">
 	<h1 class="ptitle">Map</h1>
-	{#if map}<span class="sub muted">{devices.length} devices{checked.length ? (silent.length ? `, ${silent.map((d) => d.name).join(', ')} not answering` : ', all that can be checked are up') : ''}</span>{/if}
+	{#if map}
+		<div class="views" role="group" aria-label="View">
+			<button type="button" aria-pressed={view === 'diagram'} class:on={view === 'diagram'} onclick={() => view !== 'diagram' && show('diagram')}>Diagram</button>
+			<button type="button" aria-pressed={view === 'live'} class:on={view === 'live'} onclick={() => view !== 'live' && show('live')}>Live</button>
+		</div>
+	{/if}
+	{#if map && !editing}<span class="sub muted">{devices.length} devices{checked.length ? (silent.length ? `, ${silent.map((d) => d.name).join(', ')} not answering` : ', all that can be checked are up') : ''}</span>{/if}
 	{#if map}
 		<div class="tools">
-			{#each LAYERS as l (l.id)}<button type="button" class="layer" class:on={layers[l.id]} aria-pressed={layers[l.id]} onclick={() => toggle(l.id)}><span class="key" style="background: {COLORS[l.id]}"></span>{l.label}</button>{/each}
-			<button type="button" class="layer wideonly" onclick={motion}>{moving ? 'Pause motion' : 'Resume motion'}</button>
-			<button type="button" class="btn" onclick={() => dialog.showModal()}>{data.file ? 'Edit diagram' : 'Add your diagram'}</button>
+			{#if !editing}{#each LAYERS as l (l.id)}<button type="button" class="layer" class:on={layers[l.id]} aria-pressed={layers[l.id]} onclick={() => toggle(l.id)}><span class="key" style="background: {COLORS[l.id]}"></span>{l.label}</button>{/each}{/if}
+			{#if view === 'diagram'}
+				{#if editing}
+					<span class="muted state" role="status">{saving || 'Changes save by themselves'}</span>
+					<button type="button" class="btn primary" onclick={() => edit(false)}>Done</button>
+				{:else}
+					<span class="zoom">
+						<button type="button" aria-label="Zoom out" disabled={!ready} onclick={() => editor().zoom(0.8)}>−</button>
+						<button type="button" class="pct" title="Fit the whole map" disabled={!ready} onclick={() => editor().fit()}>{ready ? `${Math.round(zoom * 100)}%` : '…'}</button>
+						<button type="button" aria-label="Zoom in" disabled={!ready} onclick={() => editor().zoom(1.25)}>+</button>
+					</span>
+					<button type="button" class="btn" disabled={!ready || !app.actionsEnabled} title={app.actionsEnabled ? '' : 'Sign in to edit'} onclick={() => edit(true)}>Edit</button>
+				{/if}
+			{/if}
 		</div>
 	{/if}
 </div>
@@ -168,19 +222,24 @@
 	<div class="card" style="padding: 16px 18px; color: #ffc4c4">Couldn't load the map: {error}</div>
 {:else if !data}
 	<p class="muted">Checking who answers…</p>
+{:else if view === 'diagram' && map}
+	<div class="full" class:editing>
+		<iframe bind:this={frame} src="/diagram/" title="Homelab diagram"></iframe>
+		{#if !ready}<p class="muted wait">Opening the diagram…</p>{/if}
+	</div>
 {:else if !map}
-	<div class="card" style="padding: 18px">Cronos can't draw this diagram. Load another file with Edit diagram.</div>
+	<div class="card" style="padding: 18px">Cronos can't draw this diagram. The file is in the data folder of Cronos (map.homelab.json).</div>
 {:else}
-	{#if !data.file}<div class="card" style="padding: 14px 18px; color: var(--muted)">These are only the nodes Cronos knows. Add a homelab-diagram file to see the router, the switch, the cables and everything else.</div>{/if}
-	<div class="wrap" class:still={!moving} bind:clientWidth={wide}>
+	{#if !data.file}<div class="card" style="padding: 14px 18px; color: var(--muted)">These are only the nodes Cronos knows. Open the Diagram tab to draw or load the router, the switch, the cables and everything else.</div>{/if}
+	<div class="wrap" bind:clientWidth={wide}>
 		<div class="canvas" style="width: {at.width}px; height: {at.height}px">
 			<svg width={at.width} height={at.height}>
 				{#each at.cables as c (c.id)}
 					{@const d = map.devices.get(c.id)}
-					<Cable x1={c.x1} y1={c.y1} x2={c.x2} y2={c.y2} down color={c.color} width={c.width} live={!c.loose && status(d) !== 'down'} dash={c.loose ? '3 7' : ''} label="Cable from {map.devices.get(map.up.get(c.id).parent).name} to {d.name}{c.note ? `, ${c.note}` : ''}" />
+					<Cable x1={c.x1} y1={c.y1} x2={c.x2} y2={c.y2} down color={c.color} width={c.width} solid={!c.loose && status(d) !== 'down'} dash={c.loose ? '3 7' : ''} label="Cable from {map.devices.get(map.up.get(c.id).parent).name} to {d.name}{c.note ? `, ${c.note}` : ''}" />
 				{/each}
-				{#if layers.wifi}{#each at.wifi as f (f.provider)}<Cable {...f.cable} color={COLORS.wifi} width={2.5} live label="Wi-Fi from {map.devices.get(f.provider).name}" />{/each}{/if}
-				{#each at.flows.filter((f) => layers[f.kind]) as f (f.id)}<Cable x1={f.x1} y1={f.y1} x2={f.x2} y2={f.y2} down={f.down} bow={f.bow} color={f.color} width={2.5} live arrow label="{FLOW[f.kind]}: {map.devices.get(f.from).name} to {map.devices.get(f.to).name}, {f.label}" />{/each}
+				{#if layers.wifi}{#each at.wifi as f (f.provider)}<Cable {...f.cable} color={COLORS.wifi} width={2.5} solid label="Wi-Fi from {map.devices.get(f.provider).name}" />{/each}{/if}
+				{#each at.flows.filter((f) => layers[f.kind]) as f (f.id)}<Cable x1={f.x1} y1={f.y1} x2={f.x2} y2={f.y2} down={f.down} bow={f.bow} color={f.color} width={2.5} solid arrow label="{FLOW[f.kind]}: {map.devices.get(f.from).name} to {map.devices.get(f.to).name}, {f.label}" />{/each}
 			</svg>
 			{#each [...at.box].filter(([id]) => shown(id)) as [id, b] (id)}
 				{@const d = map.devices.get(id)}
@@ -208,20 +267,6 @@
 	{/each}
 	{#if data.file}<p class="dim foot">Cables come from your diagram, saved {ago(data.updated)}. What is up, the containers and the disks are live.</p>{/if}
 {/if}
-
-<dialog bind:this={dialog} aria-labelledby="edit-title" onclick={(e) => e.target === dialog && dialog.close()}>
-	<div class="dbody">
-		<h2 id="edit-title">Edit the diagram</h2>
-		<p class="muted">The map is drawn from a homelab-diagram file. Change it there, then load it here again.</p>
-		<ol>
-			{#if data?.file}<li><span>Download the current file</span><a class="btn" href="/api/map/file" download="cronos.homelab.json">Download</a></li>{/if}
-			<li><span>Open it in homelab-diagram and make your changes</span><a class="btn" href="https://goblinmine.github.io/homelab-diagram/" target="_blank" rel="noopener noreferrer">Open the editor</a></li>
-			<li><span>Load the file you saved</span>
-				{#if app.actionsEnabled}<label class="btn primary">{sending ? 'Loading…' : 'Choose file'}<input type="file" accept=".json,application/json" disabled={sending} onchange={upload} /></label>{:else}<span class="dim">Sign in to load a file</span>{/if}</li>
-		</ol>
-		<button type="button" class="btn" style="align-self: flex-end" onclick={() => dialog.close()}>Close</button>
-	</div>
-</dialog>
 
 <style>
 	.tools { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
@@ -262,20 +307,24 @@
 	.members, .wchips { display: flex; flex-wrap: wrap; gap: 6px; }
 	.foot { margin: 0; font-size: 13px; }
 	.phone { display: none; }
-	dialog { width: min(520px, calc(100vw - 24px)); padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); }
-	dialog::backdrop { background: rgba(5, 7, 10, 0.68); }
-	.dbody { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
-	.dbody h2 { font-size: 18px; } .dbody p { margin: 0; }
-	ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
-	li { padding: 12px 0; border-top: 1px solid var(--line-soft); display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-	li .btn { height: 40px; flex: none; }
-	input[type='file'] { position: absolute; width: 1px; height: 1px; opacity: 0; }
-	label.btn:focus-within, button:focus-visible, a:focus-visible { outline: 2px solid var(--atlas); outline-offset: 2px; }
+	.views { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: #161c26; border: 1px solid #2c3544; }
+	.views button { min-height: 32px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font: 500 14px Inter, sans-serif; cursor: pointer; }
+	.views button:hover { color: var(--text); } .views button.on { background: #2a3546; color: #fff; }
+	.zoom { display: inline-flex; border: 1px solid #2c3544; border-radius: 9px; overflow: hidden; }
+	.zoom button { min-width: 36px; height: 34px; border: 0; background: transparent; color: var(--text); font: 15px Inter, sans-serif; cursor: pointer; }
+	.zoom button:hover { background: #1f2a38; } .zoom .pct { min-width: 56px; font: 500 13px var(--mono); }
+	.state { align-self: center; font-size: 13px; }
+	.full { position: relative; flex: 1; height: calc(100dvh - 104px); min-height: 420px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #10151d; }
+	.full.editing { border-color: var(--atlas); }
+	.full iframe { display: block; width: 100%; height: 100%; border: 0; }
+	.wait { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; background: #10151d; }
+	button:focus-visible, a:focus-visible { outline: 2px solid var(--atlas); outline-offset: 2px; }
 
 	@media (max-width: 760px) {
-		.wrap, .wideonly { display: none; }
+		.wrap { display: none; }
 		.tools { margin-left: 0; width: 100%; }
 		.tools .btn { flex: 1; height: 40px; } .layer { min-height: 40px; }
+		.full { height: calc(100dvh - 400px); min-height: 380px; }
 		.phone { display: flex; flex-direction: column; }
 		.pdev { padding: 13px 14px; border: 1px solid #2c3544; border-radius: 12px; background: var(--panel); color: var(--text); text-decoration: none; display: flex; flex-direction: column; gap: 10px; }
 		.pdev .gl { width: 20px; height: 20px; flex-basis: 20px; }

@@ -498,6 +498,76 @@ async fn find_keys(app: &App, node: &str, wanted: &mut HashSet<&'static str>, fo
     }
 }
 
+// ---------- respostas grandes ----------
+
+/// Os campos que esta página usa. As apps mandam muito mais (sinopses, imagens, temporadas…): com uma
+/// biblioteca grande são dezenas de MB, e em memória várias vezes isso.
+const FIELDS: &[&str] = &[
+    "NowPlayingItem", "added", "album", "albumId", "artist", "artistName", "createdAt", "date", "disabledTill", "displayName", "downloadId", "enable", "episode",
+    "episodeCount", "episodeFileCount", "episodeNumber", "episodes", "errorMessage", "eventType", "firstAirDate", "foreignArtistId", "freeSpace", "hasFile", "id",
+    "indexerId", "isAvailable", "media", "messages", "monitored", "movie", "movieId", "movies", "name", "path", "records", "releaseDate", "requestedBy", "results",
+    "seasonNumber", "series", "seriesId", "size", "sizeOnDisk", "sizeleft", "statistics", "status", "statusMessages", "timeleft", "title", "titleSlug", "tmdbId",
+    "trackedDownloadState", "trackedDownloadStatus", "trackFileCount", "tvdbId", "type", "username", "year",
+];
+
+struct Slim;
+
+impl<'de> serde::de::DeserializeSeed<'de> for Slim {
+    type Value = Value;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Slim {
+    type Value = Value;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("JSON")
+    }
+    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut a: A) -> Result<Value, A::Error> {
+        let mut v = Vec::new();
+        while let Some(x) = a.next_element_seed(Slim)? {
+            v.push(x);
+        }
+        Ok(Value::Array(v))
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut a: A) -> Result<Value, A::Error> {
+        let mut m = serde_json::Map::new();
+        while let Some(k) = a.next_key::<String>()? {
+            if FIELDS.contains(&k.as_str()) {
+                m.insert(k, a.next_value_seed(Slim)?);
+            } else {
+                a.next_value::<serde::de::IgnoredAny>()?;
+            }
+        }
+        Ok(Value::Object(m))
+    }
+}
+
+fn slim(b: &[u8]) -> Option<Value> {
+    use serde::de::DeserializeSeed;
+    let mut d = serde_json::Deserializer::from_slice(b);
+    Slim.deserialize(&mut d).ok()
+}
+
 // ---------- recolha ----------
 
 #[derive(Clone)]
@@ -505,10 +575,13 @@ struct Api {
     http: reqwest::Client,
     url: String,
     key: String,
+    /// Poucas respostas em memória ao mesmo tempo.
+    turn: Arc<tokio::sync::Semaphore>,
 }
 
 impl Api {
     async fn get(&self, path: &str) -> Result<Value, String> {
+        let _turn = self.turn.acquire().await.map_err(|e| e.to_string())?;
         let r = self.http.get(format!("{}{path}", self.url)).header("X-Api-Key", &self.key).send().await.map_err(net)?;
         body(r).await
     }
@@ -527,7 +600,8 @@ async fn body(r: reqwest::Response) -> Result<Value, String> {
     if !s.is_success() {
         return Err(format!("answered HTTP {}", s.as_u16()));
     }
-    r.json().await.map_err(|_| "sent an answer Cronos can't read".into())
+    let b = r.bytes().await.map_err(net)?;
+    slim(&b).ok_or_else(|| "sent an answer Cronos can't read".into())
 }
 
 fn records(v: &Value) -> Vec<Value> {
@@ -558,9 +632,10 @@ async fn refresh(app: &App, m: &mut Media) {
     }
 
     let http = client();
+    let turn = Arc::new(tokio::sync::Semaphore::new(2));
     let api = |a: &str| -> Option<Api> {
         let (view, c) = (v.apps.get(a)?, m.creds.get(a)?);
-        (view.status == "ok" && !view.url.is_empty()).then(|| Api { http: http.clone(), url: format!("{}{}", view.url, c.base), key: c.key.clone() })
+        (view.status == "ok" && !view.url.is_empty()).then(|| Api { http: http.clone(), url: format!("{}{}", view.url, c.base), key: c.key.clone(), turn: turn.clone() })
     };
     let (se, ra, so, li, pr, ba) = (api("seerr"), api("radarr"), api("sonarr"), api("lidarr"), api("prowlarr"), api("bazarr"));
     let ask = |a: &Option<Api>, p: String| {
@@ -869,6 +944,13 @@ mod tests {
         let q = queue("radarr", "", &[r("completed", "importPending", "ok", Value::Null, json!([]))]);
         assert_eq!((q[0].state, q[0].short.as_deref()), ("downloading", Some("moving")));
         assert!(queue("radarr", "", &[r("completed", "imported", "ok", Value::Null, json!([]))]).is_empty());
+    }
+
+    #[test]
+    fn slim_keeps_only_what_is_used() {
+        let v = slim(br#"{"records":[{"id":1,"movie":{"title":"A","year":2020,"overview":"long","images":[{"url":"x"}]},"seasons":[{"seasonNumber":1}]}]}"#).unwrap();
+        assert_eq!(v, serde_json::json!({"records":[{"id":1,"movie":{"title":"A","year":2020}}]}));
+        assert!(slim(b"<html>").is_none());
     }
 
     #[test]

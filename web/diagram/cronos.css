@@ -1,0 +1,15 @@
+/* homelab-diagram inside Cronos: its colours, and a view mode with only the drawing. */
+:root {
+	--bg: #0d1219; --surface: #171d27; --surface-2: #1f2734; --surface-3: #2a3444; --border: #2c3544; --border-subtle: #232b38;
+	--text: #e8edf5; --text-muted: #9aa6b6; --accent: #5ab0ff; --accent-strong: #2f6fd0; --accent-text: #9ccfff;
+}
+html { background: #10151d; }
+/* Cronos has its own name, and one diagram */
+.brand, .toolbar .view-switch { margin-left: 0; }
+.brand-name, .brand > svg, .brand .file-name { display: none; }
+body:not(.edit) .toolbar, body:not(.edit) .sidebar, body:not(.edit) .statusbar { display: none; }
+body:not(.edit) .editor { grid-template: "canvas" minmax(0, 1fr) / minmax(0, 1fr); }
+body:not(.edit) .canvas, body:not(.edit) .canvas [data-node], body:not(.edit) .canvas .cable-hit { cursor: grab; }
+body:not(.edit) .canvas.held, body:not(.edit) .canvas.held * { cursor: grabbing; }
+body:not(.edit) .canvas.opens, body:not(.edit) .canvas.opens * { cursor: pointer; }
+body:not(.edit) .canvas .overlay, body:not(.edit) .canvas-empty { display: none; }

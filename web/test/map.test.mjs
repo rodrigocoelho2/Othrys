@@ -31,6 +31,8 @@ assert.equal(m.devices.get('switch').ports[2].use, 'slow');
 assert.deepEqual(m.wifi.get('router'), ['phone']);
 assert.ok(m.up.get('lost').loose, 'a device without cables still shows');
 assert.deepEqual(Object.fromEntries(m.flows.map((f) => [f.id, f.kind])), { f1: 'public', f2: 'public', f3: 'backup', f4: 'data' }, 'flows inside one machine are left out');
+assert.equal(read(file, { nas: 'nas', pve: 'atlas', vm: 'atlas' }, '10.0.0.3').devices.get('pve').node, null, 'the Proxmox host is not the VM');
+assert.deepEqual(Object.fromEntries(m.styles.map((l) => [l.id, l.kind])), { 1: 'cable', 2: 'cable', 3: 'cable', 4: 'slow', 5: 'cable', w: 'wifi', f1: 'public', f2: 'public', f3: 'backup', f4: 'data', in: 'public' });
 assert.deepEqual(m.overlays[0].members.map((x) => x.id), ['nas']);
 
 for (const w of [1080, 1400, 1720]) {

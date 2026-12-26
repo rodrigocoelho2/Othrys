@@ -37,7 +37,7 @@ export function read(file, known = {}, proxmoxHost = null) {
 			const inside = [...all.values()].filter((x) => x.parent && topOf(x.id) === n.id);
 			const vms = inside.filter((x) => /^(vm|lxc|ct)$/i.test(x.type ?? '')).map((x) => ({ id: x.id, name: x.name, ref: x.ref, ip: x.ip, node: known[x.id] ?? null }));
 			const isPx = proxmoxHost && n.ip === proxmoxHost;
-			const node = known[n.id] ?? (n.id.startsWith('node:') ? n.id.slice(5) : null);
+			const node = isPx ? null : known[n.id] ?? (n.id.startsWith('node:') ? n.id.slice(5) : null);
 			const role = n.kind === 'internet' ? 'internet' : n.role === 'cloud' ? 'cloud' : node || isPx || vms.some((v) => v.node) ? 'machine' : NET.includes((n.role ?? '').toLowerCase()) || (n.showPortRow && n.ports?.length > 1) ? 'net' : 'simple';
 			return [n.id, { id: n.id, raw: n, role, node, proxmox: !!isPx, vms, name: n.kind === 'internet' ? 'Internet' : n.name || n.type || n.id, about: n.kind === 'internet' ? n.note || '' : n.model || n.type || '', ip: n.ip ?? '', url: /^https?:\/\//.test(n.url ?? '') ? n.url : '', ports: role === 'net' && n.showPortRow ? (n.ports ?? []).map((p) => ({ ...p, use: null })) : [], x0: n.x ?? 0 }];
 		})
@@ -107,13 +107,20 @@ export function read(file, known = {}, proxmoxHost = null) {
 	for (const l of flowsAll) if (!tagged.has(l.id) && !kindOf(l) && publicAt.has(l.a.node)) tagged.set(l.id, 'public');
 	const flows = flowsAll.filter((l) => l.from !== l.to).map((l) => ({ id: l.id, from: l.from, to: l.to, label: l.label ?? '', kind: tagged.get(l.id) ?? kindOf(l) ?? 'data' }));
 
+	// Every link by kind, also those inside one machine (for the full diagram).
+	const insideKind = (l) => tagged.get(l.id) ?? (publicAt.has(l.b.node) && /tunnel|public|proxy/i.test(l.label ?? '') ? 'public' : null) ?? kindOf(l) ?? 'data';
+	const styles = (file.links ?? []).filter((l) => l.id).map((l) => {
+		const kind = l.kind === 'wireless' ? 'wifi' : l.kind === 'flow' ? insideKind({ ...l, from: topOf(l.a.node), to: topOf(l.b.node) }) : slow(l.speed) ? 'slow' : 'cable';
+		return { id: l.id, kind, color: COLORS[kind], width: kind === 'cable' ? 3 : 2.4 };
+	});
+
 	const overlays = (file.vlans ?? []).filter((v) => v.overlay).map((v) => ({
 		id: v.id,
 		name: v.name ?? v.id,
 		members: [...all.values()].filter((n) => (n.overlays ?? []).includes(v.id)).map((n) => ({ id: n.id, name: n.name, ip: JSON.stringify(n.services ?? '').match(/\b100\.\d+\.\d+\.\d+\b/)?.[0] ?? '' }))
 	})).filter((v) => v.members.length);
 
-	return { title: file.meta?.title ?? '', devices, root, kids, up, wifi, clouds, flows, overlays };
+	return { title: file.meta?.title ?? '', devices, root, kids, up, wifi, clouds, flows, styles, overlays };
 }
 
 const SIZE = { internet: [228, 66], cloud: [228, 66], net: [328, 104], simple: [236, 80], machine: [348, 318] };
