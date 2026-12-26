@@ -43,6 +43,8 @@ pub struct Config {
     /// https do Tailscale. O login Discord volta para o mesmo por onde se entrou.
     pub public_urls: Vec<String>,
     pub proxmox: Option<Proxmox>,
+    /// Chave de API do Jellyfin (opcional), só para a página Media dizer quantos estão a ver.
+    pub jellyfin_key: Option<String>,
     /// Horas sem backup até ser aviso (Proxmox e pastas vigiadas sem horas próprias).
     pub backup_max_hours: i64,
     pub discord: Option<Discord>,
@@ -138,6 +140,7 @@ impl Config {
                 }
                 _ => None,
             },
+            jellyfin_key: get("OTHRYS_JELLYFIN_KEY"),
             backup_max_hours: get("OTHRYS_BACKUP_MAX_HOURS").and_then(|v| v.parse().ok()).unwrap_or(26),
             discord,
             session_secret,

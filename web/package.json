@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",
-    "test": "node test/board.test.mjs",
+    "test": "node test/board.test.mjs && node test/map.test.mjs",
     "check": "svelte-kit sync && svelte-check"
   },
   "devDependencies": {

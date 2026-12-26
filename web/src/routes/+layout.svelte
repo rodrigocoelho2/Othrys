@@ -32,6 +32,8 @@
 	const path = $derived(page.url.pathname);
 	const nav = $derived([
 		{ href: '/', label: 'Overview', active: path === '/' },
+		{ href: '/map', label: 'Map', active: path === '/map' },
+		{ href: '/media', label: 'Media', active: path === '/media' },
 		{ href: '/stacks', label: 'Stacks', active: path.startsWith('/stacks') },
 		...(app.proxmox?.configured ? [{ href: '/proxmox', label: 'Proxmox', active: path === '/proxmox' }] : []),
 		{ href: '/health', label: 'Disks & backups', active: path === '/health', badge: app.issues.filter((i) => i.href === '/health').length },
@@ -57,7 +59,7 @@
 		more = false;
 		app.palette = false;
 	});
-	const moreActive = $derived(['/files', '/terminal', '/health', '/schedules'].includes(path));
+	const moreActive = $derived(['/map', '/media', '/files', '/terminal', '/health', '/schedules'].includes(path));
 </script>
 
 <svelte:window onkeydown={shortcut} />
@@ -153,6 +155,8 @@
 	{#if more}
 		<button type="button" class="scrim" aria-label="Close the menu" onclick={() => (more = false)}></button>
 		<div class="sheet" id="more-sheet" role="dialog" aria-label="More">
+			<a class="item" href="/map">Map</a>
+			<a class="item" href="/media">Media</a>
 			<a class="item" href="/health">Disks & backups {#if app.issues.filter((i) => i.href !== '/schedules').length}<span class="badge">{app.issues.filter((i) => i.href !== '/schedules').length}</span>{/if}</a>
 			<a class="item" href="/schedules">Schedules {#if app.issues.filter((i) => i.href === '/schedules').length}<span class="badge">{app.issues.filter((i) => i.href === '/schedules').length}</span>{/if}</a>
 			{#if app.proxmox?.configured}<a class="item" href="/proxmox">Proxmox</a>{/if}

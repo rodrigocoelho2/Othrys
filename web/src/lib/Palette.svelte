@@ -22,7 +22,7 @@
 
 	const PAGES = $derived([
 		['Overview', '/'], ['Stacks', '/stacks'], ...(app.proxmox?.configured ? [['Proxmox', '/proxmox']] : []), ['Disks & backups', '/health'],
-		['Schedules', '/schedules'], ['Files', '/files'], ['Terminal', '/terminal']
+		['Map', '/map'], ['Media', '/media'], ['Schedules', '/schedules'], ['Files', '/files'], ['Terminal', '/terminal']
 	]);
 	// Portuguese words work too.
 	const WORDS = { Open: 'abrir', Restart: 'reiniciar', Logs: 'registos', Stack: 'compose', Start: 'ligar iniciar arrancar', Stop: 'parar desligar', 'Go to': 'ir pagina', Shell: 'terminal consola ssh', Link: '' };

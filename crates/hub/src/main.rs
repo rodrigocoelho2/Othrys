@@ -8,6 +8,8 @@ mod config;
 mod db;
 mod icons;
 mod issues;
+mod map;
+mod media;
 mod proxmox;
 mod services;
 mod state;

@@ -25,7 +25,7 @@ use crate::{
     state::{App, Event, TermEvent},
 };
 
-type ApiError = (StatusCode, String);
+pub(crate) type ApiError = (StatusCode, String);
 
 fn err(code: StatusCode, msg: impl Into<String>) -> ApiError {
     (code, msg.into())
@@ -54,6 +54,10 @@ pub fn router() -> Router<Arc<App>> {
         .route("/nodes/{node}/health/refresh", post(health_refresh))
         .route("/schedules", get(schedules))
         .route("/nodes/{node}/schedules/refresh", post(schedules_refresh))
+        .route("/media", get(crate::media::view))
+        .route("/media/{what}/{id}", post(crate::media::action))
+        .route("/map", get(crate::map::view).put(crate::map::upload).layer(DefaultBodyLimit::max(crate::map::MAX_BYTES)))
+        .route("/map/file", get(crate::map::download))
         .route("/proxmox", get(crate::proxmox::view))
         .route("/proxmox/{node}/{kind}/{vmid}/{action}", post(crate::proxmox::action))
         .route("/icons/custom/{name}", axum::routing::put(crate::icons::upload).layer(DefaultBodyLimit::max(600 * 1024)))
@@ -320,7 +324,7 @@ async fn container_action(
 
 // ---------- ficheiros ----------
 
-async fn file_op(app: &App, node: &str, op: FileOp) -> Result<FileReply, ApiError> {
+pub(crate) async fn file_op(app: &App, node: &str, op: FileOp) -> Result<FileReply, ApiError> {
     match ask_agent(app, node, |request_id| HubMsg::File { request_id, op }, Duration::from_secs(120)).await? {
         AgentMsg::FileResult { result: Ok(r), .. } => Ok(r),
         AgentMsg::FileResult { result: Err(e), .. } => Err(err(StatusCode::BAD_REQUEST, e)),

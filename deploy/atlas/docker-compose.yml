@@ -24,6 +24,8 @@ services:
       # Proxmox (opcional): https://192.168.1.190:8006 e um token user@pam!othrys=<segredo>
       OTHRYS_PROXMOX_URL: ${OTHRYS_PROXMOX_URL:-}
       OTHRYS_PROXMOX_TOKEN: ${OTHRYS_PROXMOX_TOKEN:-}
+      # Opcional: a página Media diz quem está a ver (Jellyfin → Dashboard → API Keys)
+      OTHRYS_JELLYFIN_KEY: ${OTHRYS_JELLYFIN_KEY:-}
       OTHRYS_BACKUP_MAX_HOURS: ${OTHRYS_BACKUP_MAX_HOURS:-26}
       TZ: Europe/Lisbon
     # Para o hub verificar o Vaultwarden, que só responde pelo Tailscale Serve do NAS (HTTPS com o nome MagicDNS).

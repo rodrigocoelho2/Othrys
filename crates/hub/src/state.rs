@@ -77,6 +77,9 @@ pub struct App {
     pub proxmox: RwLock<ProxmoxView>,
     pub proxmox_changed: tokio::sync::Notify,
     pub issues: RwLock<Vec<Issue>>,
+    /// Um trinco por página: quem chega a meio de uma recolha espera por ela em vez de fazer outra.
+    pub media: tokio::sync::Mutex<crate::media::Media>,
+    pub map: tokio::sync::Mutex<crate::map::Map>,
 }
 
 pub enum TermEvent {
@@ -105,6 +108,8 @@ impl App {
             proxmox: RwLock::new(ProxmoxView { configured: cfg_proxmox, ..Default::default() }),
             proxmox_changed: tokio::sync::Notify::new(),
             issues: RwLock::new(Vec::new()),
+            media: Default::default(),
+            map: Default::default(),
         }
     }
 
