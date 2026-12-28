@@ -194,7 +194,7 @@
 		background: linear-gradient(118deg, transparent 0 58%, rgba(90, 120, 190, 0.05) 58% 70%, transparent 70%);
 	}
 	@media (prefers-reduced-motion: reduce) { .bg { animation: none; } }
-	.shell { position: relative; z-index: 1; min-height: 100vh; display: flex; flex-wrap: wrap; }
+	.shell { position: relative; z-index: 1; min-height: 100vh; min-height: 100dvh; display: flex; flex-wrap: wrap; }
 	.side {
 		flex: 1 1 232px; max-width: 100%; padding: 20px 14px; background: rgba(15, 19, 26, 0.82); backdrop-filter: blur(2px);
 		border-right: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 4px;
