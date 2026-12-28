@@ -97,6 +97,6 @@
 	/* Phone: end above the tab bar, so the last lines and the row of keys stay in view. */
 	@media (max-width: 760px) {
 		.hint { display: none; }
-		.screens { height: calc(100dvh - 320px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); min-height: 260px; }
+		.screens { height: calc(100dvh - 324px - var(--edge-top) - var(--edge-bottom)); min-height: 260px; }
 	}
 </style>

@@ -52,3 +52,12 @@ input[type='search'], input[type='text'] { font: inherit; color: var(--text); }
 .sub { font-size: 13px; }
 .pcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
 .pcols > .card { min-width: 0; max-width: 100%; }
+
+/* ---------- Phone edges: the same in all the apps ----------
+   --edge-top: where the first row starts, 8px under the clock and the Dynamic Island.
+   --edge-bottom: what stays under the tab bar, 12px, or just over the home indicator (20px on an iPhone).
+   --tab-row: the height of the tab bar, without what is under it. */
+:root { --edge-top: calc(env(safe-area-inset-top, 0px) + 8px); --edge-bottom: max(12px, calc(env(safe-area-inset-bottom, 0px) - 14px)); --tab-row: 66px; }
+/* iOS 26 gives an installed app a screen without the status bar's height while the page is shorter than the screen, and
+   everything fixed to the bottom sits that much too high (WebKit 301108): the page is always as tall as the screen. */
+@media (display-mode: standalone) { html { min-height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px))); } }

@@ -219,25 +219,24 @@
 		.side { display: none; }
 		.top {
 			display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 20; width: 100%;
-			padding: calc(10px + env(safe-area-inset-top)) 16px 10px; background: rgba(11, 14, 19, 0.92); backdrop-filter: blur(6px);
+			min-height: calc(var(--edge-top) + 56px); padding: var(--edge-top) 16px 8px; background: rgba(11, 14, 19, 0.92); backdrop-filter: blur(6px);
 			border-bottom: 1px solid var(--line-soft);
 		}
 		.top .brand { padding: 0; margin-right: auto; font-size: 19px; }
-		.toasts { left: 14px; right: 14px; bottom: calc(76px + env(safe-area-inset-bottom)); align-items: stretch; }
+		.toasts { left: 14px; right: 14px; bottom: calc(var(--edge-bottom) + var(--tab-row) + 12px); align-items: stretch; }
 		.find { width: 44px; height: 44px; margin: -4px 0; border-radius: 11px; border: 1px solid #2c3544; background: var(--panel); color: #c9d1dc; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 		.find svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 		.live { width: 8px; height: 8px; border-radius: 4px; background: #5c6675; }
 		.live.on { background: var(--green); }
 		.me { width: 32px; height: 32px; border-radius: 16px; }
-		main { padding: 16px 14px calc(92px + env(safe-area-inset-bottom)); gap: 16px; }
 		.tabbar {
 			display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
-			padding: 0 6px env(safe-area-inset-bottom); background: rgba(15, 19, 26, 0.96); backdrop-filter: blur(8px);
+			padding: 0 6px var(--edge-bottom); background: rgba(15, 19, 26, 0.96); backdrop-filter: blur(8px);
 			border-top: 1px solid var(--line-soft);
 		}
 		.tabbar a, .tabbar button {
 			flex: 1; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
-			height: 62px; color: var(--muted); text-decoration: none; font: 500 11px var(--sans, Inter, sans-serif); background: none; border: 0; cursor: pointer;
+			height: var(--tab-row); color: var(--muted); text-decoration: none; font: 500 11px var(--sans, Inter, sans-serif); background: none; border: 0; cursor: pointer;
 		}
 		.tabbar svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 		.tabbar .on { color: var(--text); }
@@ -246,7 +245,7 @@
 		.scrim { display: block; position: fixed; inset: 0; z-index: 25; background: #0008; border: 0; }
 		.sheet {
 			display: flex; flex-direction: column; gap: 2px; position: fixed; left: 8px; right: 8px; z-index: 28;
-			bottom: calc(70px + env(safe-area-inset-bottom)); padding: 10px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line);
+			bottom: calc(var(--edge-bottom) + var(--tab-row) + 8px); padding: 10px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line);
 			box-shadow: 0 -10px 30px #0009;
 		}
 		.sheet .item { padding: 13px 12px; font-size: 15px; }
@@ -263,6 +262,7 @@
 	.link { background: none; border: 0; padding: 0; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
 	.link:hover { color: var(--text); }
 	main { flex: 999 1 560px; min-width: 0; padding: 24px 32px 40px; display: flex; flex-direction: column; gap: 20px; }
-	@media (max-width: 600px) { main { padding: 18px 16px 32px; } }
+	/* Phone: the end of every page stays clear of the tab bar. */
+	@media (max-width: 760px) { main { padding: 16px 14px calc(var(--edge-bottom) + var(--tab-row) + 24px); gap: 16px; } }
 	.login { max-width: 420px; margin: 12vh auto; padding: 32px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 </style>

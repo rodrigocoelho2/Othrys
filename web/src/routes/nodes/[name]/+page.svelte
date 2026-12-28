@@ -306,8 +306,8 @@
 		.scroll { max-height: none; }
 	}
 	.panel { scroll-margin-bottom: 16px; min-width: 0; display: flex; flex-direction: column; overflow: hidden; height: clamp(340px, 62vh, 560px); }
-	/* Phone: the end of the logs stays clear of the tab bar. */
-	@media (max-width: 760px) { .panel { margin-bottom: calc(46px + env(safe-area-inset-bottom)); scroll-margin-bottom: calc(76px + env(safe-area-inset-bottom)); } }
+	/* Phone: scrolling to the logs stops above the tab bar. */
+	@media (max-width: 760px) { .panel { scroll-margin-bottom: calc(var(--edge-bottom) + var(--tab-row) + 12px); } }
 	.phead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); min-height: 46px; }
 	.ptitle { font-size: 14px; font-weight: 600; padding: 0 4px; min-width: 0; overflow-wrap: anywhere; }
 	.x { background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 15px; padding: 2px 8px; border-radius: 6px; }
