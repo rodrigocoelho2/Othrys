@@ -312,7 +312,8 @@
 	.inline label { font-size: 13px; color: var(--muted); }
 	.inline input { flex: 1 1 220px; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--panel2); border: 1px solid var(--line); outline: 0; }
 	.cols { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
-	.list { flex: 3 1 520px; min-width: 0; overflow: hidden; }
+	/* On a phone the table is wider than the card: it scrolls inside it, and never widens the page. */
+	.list { position: relative; flex: 3 1 520px; min-width: 0; overflow: hidden; overflow-x: auto; }
 	.err { margin: 0; padding: 16px; color: #ffb3b3; }
 	.t { width: 100%; min-width: 560px; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 	.t thead th { font-weight: 500; color: var(--muted); text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 12px; }
