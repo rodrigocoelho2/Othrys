@@ -6,7 +6,6 @@
 	import { tempOf } from '#lib/board.js';
 	import Icon from '#lib/Icon.svelte';
 	import Spark from '#lib/Spark.svelte';
-	import Term from '#lib/Term.svelte';
 	import LogView from '#lib/LogView.svelte';
 	import { tip } from '#lib/tip.js';
 
@@ -81,42 +80,29 @@
 		notice = r.ok ? { ok: true, text: `${VERB[action]} ${c.name}: done` } : { ok: false, text: `${VERB[action]} ${c.name} failed: ${r.message}` };
 	}
 
-	// Bottom panels: shells (one tab per node) and live logs of one container.
-	const shellNodes = $derived(app.nodes.filter((n) => n.info?.terminal).map((n) => n.name));
-	let shells = $state([]);
-	let shellTab = $state(null);
+	// Bottom panel: live logs of one container.
 	let logsOf = $state(null);
-	let panels = $state();
+	let logsPanel = $state();
 	$effect(() => {
 		// New node page: start over.
 		name;
-		shells = [];
-		shellTab = null;
 		logsOf = null;
 	});
-	function openShell(n) {
-		if (!shells.includes(n)) shells = [...shells, n];
-		shellTab = n;
-	}
-	function closeShell(n) {
-		shells = shells.filter((s) => s !== n);
-		if (shellTab === n) shellTab = shells[0] ?? null;
-	}
 	function showLogs(c) {
 		logsOf = c.name;
-		requestAnimationFrame(() => panels?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+		requestAnimationFrame(() => logsPanel?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
 	}
 	// /nodes/x?logs=container (from a card or Cmd+K) opens those logs.
 	const wanted = $derived(page.url.searchParams.get('logs'));
 	let opened = ''; // once per link: after that, the buttons decide
 	$effect(() => {
 		const id = `${name}/${wanted}`;
-		const c = wanted && panels && opened !== id && node?.containers.find((c) => c.name === wanted);
+		const c = wanted && logsPanel && opened !== id && node?.containers.find((c) => c.name === wanted);
 		if (!c) return;
 		opened = id;
 		untrack(() => showLogs(c));
 		// Again once the new page has settled: opening a page scrolls it to the top.
-		setTimeout(() => panels?.scrollIntoView({ block: 'nearest' }), 250);
+		setTimeout(() => logsPanel?.scrollIntoView({ block: 'nearest' }), 250);
 	});
 	const tipFor = (c, action) => (confirming === `${c.id}:${action}` ? `Click again to ${action} ${c.name}` : `${VERB[action]} ${c.name}`);
 
@@ -255,49 +241,19 @@
 	</section>
 
 	{#if app.actionsEnabled}
-		<div class="panels" bind:this={panels}>
-			<section class="card panel shell">
-				<div class="ptabs" role="tablist" aria-label="Shells">
-					{#each shells as s (s)}
-						<span class="ptab" class:on={shellTab === s}>
-							<button type="button" role="tab" aria-selected={shellTab === s} class="mono" onclick={() => (shellTab = s)}><span style="color: {nodeColor(s)}">›_</span> {s}</button>
-							<button type="button" class="x" aria-label="Close the {s} shell" onclick={() => closeShell(s)}>×</button>
-						</span>
-					{/each}
-					{#each shellNodes.filter((n) => !shells.includes(n)) as n (n)}
-						<button type="button" class="ptab add mono" onclick={() => openShell(n)}>+ {n}</button>
-					{/each}
-					<a class="dim more" href={shellTab ? `/terminal?node=${shellTab}` : '/terminal'}>full screen</a>
-				</div>
-				<div class="pbody">
-					{#each shells as s (s)}
-						<div class="pane" class:hidden={shellTab !== s}><Term node={s} active={shellTab === s} /></div>
-					{:else}
-						<div class="empty">
-							{#if node.info?.terminal}
-								<button type="button" class="btn" onclick={() => openShell(node.name)}>Open a shell on {node.name}</button>
-								<span class="dim">Runs on the node itself, as its shell user.</span>
-							{:else}
-								<span class="dim">This node has no shell.</span>
-							{/if}
-						</div>
-					{/each}
-				</div>
-			</section>
-			<section class="card panel logs">
-				<div class="ptabs">
-					<span class="ptitle">Logs{logsOf ? ` · ${logsOf}` : ''}</span>
-					{#if logsOf}<button type="button" class="x" style="margin-left: auto" aria-label="Close the logs" onclick={() => (logsOf = null)}>×</button>{/if}
-				</div>
-				<div class="pbody">
-					{#if logsOf}
-						{#key `${name}/${logsOf}`}<LogView node={name} container={logsOf} />{/key}
-					{:else}
-						<div class="empty"><span class="dim">Press <span class="mono">≡</span> on a container to follow its logs here.</span></div>
-					{/if}
-				</div>
-			</section>
-		</div>
+		<section class="card panel" bind:this={logsPanel}>
+			<div class="phead">
+				<span class="ptitle">Logs{logsOf ? ` · ${logsOf}` : ''}</span>
+				{#if logsOf}<button type="button" class="x" aria-label="Close the logs" onclick={() => (logsOf = null)}>×</button>{/if}
+			</div>
+			<div class="pbody">
+				{#if logsOf}
+					{#key `${name}/${logsOf}`}<LogView node={name} container={logsOf} />{/key}
+				{:else}
+					<div class="empty dim"><span>Press <span class="mono">≡</span> on a container to follow its logs here.</span></div>
+				{/if}
+			</div>
+		</section>
 	{/if}
 {/if}
 
@@ -341,7 +297,6 @@
 	.disk { padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
 	.meter { height: 8px; border-radius: 4px; background: #222a36; overflow: hidden; }
 	.meter span { display: block; height: 100%; border-radius: 4px; }
-	.panels { display: flex; flex-wrap: wrap; gap: 16px; }
 	.stacklink { color: inherit; text-decoration: none; }
 	.stacklink:hover { color: var(--text); text-decoration: underline; }
 	/* Phone: keep name, state and actions; the rest is on the stack page or a wider screen. */
@@ -349,23 +304,14 @@
 		.t th:nth-child(2), .t td:nth-child(2), .t th:nth-child(4), .t td:nth-child(4), .t th:nth-child(5), .t td:nth-child(5), .t th:nth-child(6), .t td:nth-child(6) { display: none; }
 		.t .ports { display: none; }
 		.scroll { max-height: none; }
-		.panel { height: 360px; }
 	}
-	.panel { min-width: 0; display: flex; flex-direction: column; overflow: hidden; height: 420px; }
-	.shell { flex: 3 1 520px; }
-	.logs { flex: 2 1 360px; }
-	.ptabs { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); min-height: 46px; flex-wrap: wrap; }
-	.ptab { display: inline-flex; align-items: center; border-radius: 7px; font-size: 12px; color: var(--muted); }
-	.ptab button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 5px 4px 5px 10px; }
-	.ptab.on { background: #222a36; color: var(--text); }
-	.ptab.add { background: none; border: 1px dashed var(--line); padding: 4px 10px; cursor: pointer; }
-	.ptab.add:hover { color: var(--text); }
-	.ptitle { font-size: 14px; font-weight: 600; padding: 0 4px; }
+	.panel { scroll-margin-bottom: 16px; min-width: 0; display: flex; flex-direction: column; overflow: hidden; height: clamp(340px, 62vh, 560px); }
+	/* Phone: the end of the logs stays clear of the tab bar. */
+	@media (max-width: 760px) { .panel { margin-bottom: calc(46px + env(safe-area-inset-bottom)); scroll-margin-bottom: calc(76px + env(safe-area-inset-bottom)); } }
+	.phead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); min-height: 46px; }
+	.ptitle { font-size: 14px; font-weight: 600; padding: 0 4px; min-width: 0; overflow-wrap: anywhere; }
 	.x { background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 15px; padding: 2px 8px; border-radius: 6px; }
 	.x:hover { color: var(--text); background: #2a3342; }
-	.more { margin-left: auto; font-size: 11px; }
-	.pbody { flex: 1; min-height: 0; position: relative; background: #0a0d12; }
-	.pane { position: absolute; inset: 0; }
-	.pane.hidden { visibility: hidden; }
-	.empty { height: 100%; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; text-align: center; padding: 20px; font-size: 13px; }
+	.pbody { flex: 1; min-height: 0; background: #0a0d12; }
+	.empty { height: 100%; display: flex; align-items: center; justify-content: center; text-align: center; padding: 20px; font-size: 13px; }
 </style>
